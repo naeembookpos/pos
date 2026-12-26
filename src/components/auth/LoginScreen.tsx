@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { LOGO_DATA_URL } from '../../assets/embedded';
 import { MONTHS, STORE } from '../../constants/storeConfig';
 import { usePos } from '../../context/PosContext';
+import { apiUrl } from '../../db/neonSync';
 import { useSyncStatus } from '../../db/syncEngine';
 import { promptPwaInstall, useOfflinePwa } from '../../pwa/offlinePwa';
 import '../../styles/login3d.css';
@@ -130,7 +131,7 @@ export const LoginScreen: React.FC = () => {
         const ctrl = new AbortController();
         const timer = window.setTimeout(() => ctrl.abort(), 4000);
         try {
-          const res = await fetch('/api/auth/login', {
+          const res = await fetch(apiUrl('/api/auth/login'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username: cleanName, passwordHash: h }),

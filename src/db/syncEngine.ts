@@ -1,11 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import type { PosDataSnapshot } from '../context/PosContext';
-import { DB } from './indexedDb';
+import { DB, DbOp } from './indexedDb';
 import {
   NeonPullPayload,
   pullChangesFromNeon,
   pushOutboxOpsToNeon,
-  syncSnapshotToNeon,
 } from './neonSync';
 
 export type SyncPhase = 'synced' | 'pending' | 'syncing' | 'offline' | 'error';
@@ -24,6 +23,12 @@ export interface SyncStatusState {
   busy: boolean;
 }
 
+export interface ManualSyncResult {
+  ok: boolean;
+  alreadyBusy?: boolean;
+  error?: string | null;
+}
+
 interface SyncMetaRecord {
   lastSyncedAt?: string | null;
   lastPulledAt?: string | null;
@@ -31,6 +36,7 @@ interface SyncMetaRecord {
   seededBootstrap?: boolean;
 }
 
+const BOOTSTRAP_CHUNK_SIZE = 40;
 const listeners = new Set<() => void>();
 let snapshotGetter: (() => Partial<PosDataSnapshot>) | null = null;
 let pullApplier: PullApplier | null = null;
@@ -77,6 +83,10 @@ function subscribe(listener: () => void): () => void {
 }
 
 function getSnapshotState(): SyncStatusState {
+  return state;
+}
+
+export function getSyncStatus(): SyncStatusState {
   return state;
 }
 
@@ -128,6 +138,49 @@ function hasUserLocalData(snap: Partial<PosDataSnapshot> | undefined): boolean {
   );
 }
 
+function snapshotToOrderedOps(snap: Partial<PosDataSnapshot>): DbOp[] {
+  const ops: DbOp[] = [];
+  if (snap.lists) ops.push({ store: 'meta', op: 'put', key: 'lists', value: snap.lists });
+  if (snap.auth) ops.push({ store: 'meta', op: 'put', key: 'auth', value: snap.auth });
+  if (snap.users?.length) ops.push({ store: 'meta', op: 'put', key: 'users', value: snap.users });
+
+  (snap.suppliers || []).forEach((v) => ops.push({ store: 'suppliers', op: 'put', value: v }));
+  (snap.customers || []).forEach((v) => ops.push({ store: 'customers', op: 'put', value: v }));
+  (snap.items || []).forEach((v) => ops.push({ store: 'items', op: 'put', value: v }));
+
+  const bills = snap.bills || [];
+  bills.filter((b) => !b.isReturn).forEach((v) => ops.push({ store: 'bills', op: 'put', value: v }));
+  bills.filter((b) => !!b.isReturn).forEach((v) => ops.push({ store: 'bills', op: 'put', value: v }));
+
+  (snap.purchases || []).forEach((v) => ops.push({ store: 'purchases', op: 'put', value: v }));
+  (snap.payments || []).forEach((v) => ops.push({ store: 'payments', op: 'put', value: v }));
+  (snap.notes || []).forEach((v) => ops.push({ store: 'notes', op: 'put', value: v }));
+
+  const metaPairs: [string, unknown][] = [
+    ['printer', snap.prn],
+    ['billpay', snap.billPays],
+    ['custreceipts', snap.receipts],
+    ['custnotes', snap.custNotes],
+    ['kits', snap.kits],
+    ['syllabi', snap.syllabi],
+    ['orderbook', snap.orderBook],
+    ['stockadj', snap.stockAdj],
+    ['whstock', snap.whStock],
+    ['billalias', snap.billAlias],
+    ['cashrec', snap.cashRec],
+    ['ledger', snap.ledger],
+    ['rectargets', snap.recTargets],
+    ['cashreclists', snap.cashRecLists],
+  ];
+  for (const [k, v] of metaPairs) {
+    if (v !== undefined && v !== null) {
+      if (Array.isArray(v) && v.length === 0) continue;
+      ops.push({ store: 'meta', op: 'put', key: k, value: v });
+    }
+  }
+  return ops;
+}
+
 function scheduleRetry(): void {
   if (!state.online || retryTimer !== null) return;
   const delayMs = Math.min(60000, 5000 * Math.pow(2, Math.max(0, failureCount - 1)));
@@ -150,8 +203,9 @@ function scheduleDebouncedFlush(delayMs = 1500, pullAfter = true): void {
 
 /**
  * Run a push-then-pull sync cycle:
- * 1. Push any queued IndexedDB outbox changes to Neon SQL.
- * 2. When outbox is empty, pull remote changes from Neon SQL since `lastPulledAt` and merge cleanly.
+ * 1. Push queued IndexedDB outbox chunks sequentially to Neon SQL.
+ * 2. Bootstrap any pre-existing unqueued local data in fast 40-op chunks.
+ * 3. Pull remote changes since `lastPulledAt` when local outbox is empty.
  */
 export function flushOutbox(opts?: {
   forceFullSnapshot?: boolean;
@@ -187,9 +241,7 @@ export function flushOutbox(opts?: {
         if (entries.length > 0) {
           pushedAnything = true;
           for (const entry of entries) {
-            if (!navigator.onLine) {
-              throw new Error('Offline');
-            }
+            if (!navigator.onLine) throw new Error('Offline');
             const res = await pushOutboxOpsToNeon(entry.ops);
             lastSynced = res.syncedAt;
             if (entry.id !== undefined) {
@@ -210,10 +262,16 @@ export function flushOutbox(opts?: {
       }
 
       if (shouldPushFull && snap) {
-        pushedAnything = true;
-        const res = await syncSnapshotToNeon(snap);
-        lastSynced = res.syncedAt;
-        if (idbEnabled) await DB.clearOutbox();
+        const ops = snapshotToOrderedOps(snap);
+        if (ops.length > 0) {
+          pushedAnything = true;
+          for (let i = 0; i < ops.length; i += BOOTSTRAP_CHUNK_SIZE) {
+            if (!navigator.onLine) throw new Error('Offline');
+            const chunk = ops.slice(i, i + BOOTSTRAP_CHUNK_SIZE);
+            const res = await pushOutboxOpsToNeon(chunk);
+            lastSynced = res.syncedAt;
+          }
+        }
       }
 
       let appliedCount = state.lastPulledCount;
@@ -277,17 +335,33 @@ export function flushOutbox(opts?: {
   return inFlight;
 }
 
-/** Trigger an immediate manual sync cycle (push pending/snapshot, then pull remote changes). */
-export function triggerManualSync(opts?: {
+/** Trigger an immediate manual sync cycle with clear status & error reporting. */
+export async function triggerManualSync(opts?: {
   fullSnapshot?: boolean;
   fullPull?: boolean;
-}): Promise<boolean> {
+}): Promise<ManualSyncResult> {
+  if (!navigator.onLine) {
+    return { ok: false, error: 'Device is offline.' };
+  }
+  if (inFlight) {
+    const ok = await inFlight;
+    if (ok && (opts?.fullSnapshot || opts?.fullPull)) {
+      const followOk = await flushOutbox({
+        forceFullSnapshot: opts?.fullSnapshot,
+        forceFullPull: opts?.fullPull,
+        pullAfterPush: true,
+      });
+      return { ok: followOk, error: followOk ? null : state.lastError };
+    }
+    return { ok, alreadyBusy: !ok && !state.lastError, error: state.lastError };
+  }
   failureCount = 0;
-  return flushOutbox({
+  const ok = await flushOutbox({
     forceFullSnapshot: opts?.fullSnapshot,
     forceFullPull: opts?.fullPull,
     pullAfterPush: true,
   });
+  return { ok, error: ok ? null : state.lastError };
 }
 
 /** Initialize background push-and-pull outbox auto-sync for the mounted PosProvider. */

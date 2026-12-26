@@ -262,57 +262,82 @@ export async function upsertItem(client, it) {
   if (Array.isArray(it.barcodes)) {
     await client.query('DELETE FROM item_barcodes WHERE item_code = $1', [code]);
     const qtys = Array.isArray(it.barcodeQtys) ? it.barcodeQtys : [];
+    const slots = [];
+    const bcs = [];
+    const bcQtys = [];
+    const seenBc = new Set();
     for (let i = 0; i < Math.min(it.barcodes.length, 15); i++) {
       const bc = String(it.barcodes[i] || '').trim();
-      if (!bc) continue;
+      if (!bc || seenBc.has(bc)) continue;
+      seenBc.add(bc);
       const q = toNum(qtys[i], 1);
+      slots.push(i + 1);
+      bcs.push(bc);
+      bcQtys.push(q > 0 ? q : 1);
+    }
+    if (slots.length) {
       await client.query(
         `INSERT INTO item_barcodes (item_code, slot, barcode, qty)
-         VALUES ($1, $2, $3, $4)
+         SELECT $1, s, b, q FROM UNNEST($2::smallint[], $3::text[], $4::numeric[]) AS t(s, b, q)
          ON CONFLICT (barcode) DO UPDATE SET
            item_code = EXCLUDED.item_code,
            slot = EXCLUDED.slot,
            qty = EXCLUDED.qty`,
-        [code, i + 1, bc, q > 0 ? q : 1],
+        [code, slots, bcs, bcQtys],
       );
     }
   }
 
-  const slabGroups = [
-    ['rp', it.rpSlabs],
-    ['tp', it.tpSlabs],
-    ['td', it.tdSlabs],
-  ];
-  await client.query('DELETE FROM item_slabs WHERE item_code = $1', [code]);
-  for (const [slabKind, arr] of slabGroups) {
-    if (!Array.isArray(arr)) continue;
-    for (let tier = 0; tier < Math.min(arr.length, 3); tier++) {
-      const sl = arr[tier];
-      if (!sl) continue;
-      const minQty = toNumOrNull(sl.qty);
-      const rate = toNumOrNull(sl.rate);
-      const sDisc = toNumOrNull(sl.disc);
-      if (minQty === null && rate === null && sDisc === null) continue;
+  const hasSlabsInput =
+    Array.isArray(it.rpSlabs) || Array.isArray(it.tpSlabs) || Array.isArray(it.tdSlabs);
+  if (hasSlabsInput) {
+    await client.query('DELETE FROM item_slabs WHERE item_code = $1', [code]);
+    const slabGroups = [
+      ['rp', it.rpSlabs],
+      ['tp', it.tpSlabs],
+      ['td', it.tdSlabs],
+    ];
+    const kinds = [];
+    const tiers = [];
+    const minQtys = [];
+    const rates = [];
+    const sDiscs = [];
+    for (const [slabKind, arr] of slabGroups) {
+      if (!Array.isArray(arr)) continue;
+      for (let tier = 0; tier < Math.min(arr.length, 3); tier++) {
+        const sl = arr[tier];
+        if (!sl) continue;
+        const minQty = toNumOrNull(sl.qty);
+        const rate = toNumOrNull(sl.rate);
+        const sDisc = toNumOrNull(sl.disc);
+        if (minQty === null && rate === null && sDisc === null) continue;
+        kinds.push(slabKind);
+        tiers.push(tier + 1);
+        minQtys.push(minQty !== null && minQty >= 0 ? minQty : null);
+        rates.push(rate);
+        sDiscs.push(sDisc);
+      }
+    }
+    if (kinds.length) {
       await client.query(
         `INSERT INTO item_slabs (item_code, slab_kind, tier, min_qty, rate, disc)
-         VALUES ($1, $2, $3, $4, $5, $6)
+         SELECT $1, k, t, mq, r, d FROM UNNEST($2::text[], $3::smallint[], $4::numeric[], $5::numeric[], $6::numeric[]) AS t(k, t, mq, r, d)
          ON CONFLICT (item_code, slab_kind, tier) DO UPDATE SET
            min_qty = EXCLUDED.min_qty, rate = EXCLUDED.rate, disc = EXCLUDED.disc`,
-        [code, slabKind, tier + 1, minQty !== null && minQty >= 0 ? minQty : null, rate, sDisc],
+        [code, kinds, tiers, minQtys, rates, sDiscs],
       );
     }
   }
 }
 
-export async function upsertBill(client, b) {
+export async function upsertBill(client, b, skipStubs = false) {
   const billNo = Number(b?.no);
   if (!Number.isInteger(billNo)) return;
 
-  const custKey = await ensureCustomerStub(
-    client,
-    b.custKey || '',
-    b.customer || b.name || '',
-  );
+  const rawCk = String(b.custKey || '').trim();
+  const custKey = skipStubs
+    ? rawCk || null
+    : await ensureCustomerStub(client, rawCk, b.customer || b.name || '');
 
   let returnOf = toNumOrNull(b.returnOf);
   if (returnOf !== null) {
@@ -385,40 +410,60 @@ export async function upsertBill(client, b) {
   );
 
   await client.query('DELETE FROM bill_lines WHERE bill_no = $1', [billNo]);
-  if (Array.isArray(b.lines)) {
+  if (Array.isArray(b.lines) && b.lines.length > 0) {
+    const lineOrders = [];
+    const itemCodes = [];
+    const itemNames = [];
+    const qtys = [];
+    const rates = [];
+    const printRates = [];
+    const discs = [];
+    const discAmts = [];
+    const nets = [];
+    const costs = [];
     for (let idx = 0; idx < b.lines.length; idx++) {
       const l = b.lines[idx];
-      const itemCode = await ensureItemStub(client, l?.code, l?.name);
+      const itemCode = skipStubs
+        ? Number.isInteger(Number(l?.code)) && Number(l?.code) > 0
+          ? Number(l.code)
+          : null
+        : await ensureItemStub(client, l?.code, l?.name);
       if (itemCode === null) continue;
+      lineOrders.push(idx + 1);
+      itemCodes.push(itemCode);
+      itemNames.push(String(l.name || ''));
+      qtys.push(toNum(l.qty, 0));
+      rates.push(toNum(l.rate, 0));
+      printRates.push(toNumOrNull(l.printRate));
+      discs.push(toNum(l.disc, 0));
+      discAmts.push(toNum(l.discAmt, 0));
+      nets.push(toNum(l.net, 0));
+      costs.push(toNum(l.cost, 0));
+    }
+    if (itemCodes.length) {
       await client.query(
         `INSERT INTO bill_lines (
            bill_no, line_order, item_code, item_name, qty, rate, print_rate,
            disc, disc_amt, net, cost
          )
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [
-          billNo,
-          idx + 1,
-          itemCode,
-          String(l.name || ''),
-          toNum(l.qty, 0),
-          toNum(l.rate, 0),
-          toNumOrNull(l.printRate),
-          toNum(l.disc, 0),
-          toNum(l.discAmt, 0),
-          toNum(l.net, 0),
-          toNum(l.cost, 0),
-        ],
+         SELECT $1, lo, ic, nm, q, r, pr, d, da, n, c
+         FROM UNNEST(
+           $2::int[], $3::int[], $4::text[], $5::numeric[], $6::numeric[],
+           $7::numeric[], $8::numeric[], $9::numeric[], $10::numeric[], $11::numeric[]
+         ) AS t(lo, ic, nm, q, r, pr, d, da, n, c)`,
+        [billNo, lineOrders, itemCodes, itemNames, qtys, rates, printRates, discs, discAmts, nets, costs],
       );
     }
   }
 }
 
-export async function upsertPurchase(client, p) {
+export async function upsertPurchase(client, p, skipStubs = false) {
   const purchaseNo = Number(p?.no);
   if (!Number.isInteger(purchaseNo)) return;
 
-  const supKey = await ensureSupplierStub(client, p.supplierKey, p.supplier);
+  const supKey = skipStubs
+    ? String(p.supplierKey || '').trim() || 'general supplier'
+    : await ensureSupplierStub(client, p.supplierKey, p.supplier);
   const pDate = toPgDate(p.date) || '1970-01-01';
 
   await client.query(
@@ -475,33 +520,72 @@ export async function upsertPurchase(client, p) {
   );
 
   await client.query('DELETE FROM purchase_lines WHERE purchase_no = $1', [purchaseNo]);
-  if (Array.isArray(p.lines)) {
+  if (Array.isArray(p.lines) && p.lines.length > 0) {
+    const lineOrders = [];
+    const itemCodes = [];
+    const itemNames = [];
+    const ctns = [];
+    const packs = [];
+    const qtys = [];
+    const bons = [];
+    const rates = [];
+    const discs = [];
+    const discAmts = [];
+    const nets = [];
+    const nrvs = [];
+    const costBefores = [];
+    const costAfters = [];
     for (let idx = 0; idx < p.lines.length; idx++) {
       const l = p.lines[idx];
-      const itemCode = await ensureItemStub(client, l?.code, l?.name);
+      const itemCode = skipStubs
+        ? Number.isInteger(Number(l?.code)) && Number(l?.code) > 0
+          ? Number(l.code)
+          : null
+        : await ensureItemStub(client, l?.code, l?.name);
       if (itemCode === null) continue;
+      lineOrders.push(idx + 1);
+      itemCodes.push(itemCode);
+      itemNames.push(String(l.name || ''));
+      ctns.push(toNum(l.ctn, 0));
+      packs.push(toNum(l.pack, 1));
+      qtys.push(toNum(l.qty, 0));
+      bons.push(toNum(l.bon, 0));
+      rates.push(toNum(l.rate, 0));
+      discs.push(toNum(l.disc, 0));
+      discAmts.push(toNum(l.discAmt, 0));
+      nets.push(toNum(l.net, 0));
+      nrvs.push(toNumOrNull(l.nrv));
+      costBefores.push(toNumOrNull(l.costBefore));
+      costAfters.push(toNumOrNull(l.costAfter));
+    }
+    if (itemCodes.length) {
       await client.query(
         `INSERT INTO purchase_lines (
            purchase_no, line_order, item_code, item_name, ctn, pack, qty, bon,
            rate, disc, disc_amt, net, nrv, cost_before, cost_after
          )
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+         SELECT $1, lo, ic, nm, ctn, pk, q, b, r, d, da, n, nrv, cb, ca
+         FROM UNNEST(
+           $2::int[], $3::int[], $4::text[], $5::numeric[], $6::numeric[],
+           $7::numeric[], $8::numeric[], $9::numeric[], $10::numeric[], $11::numeric[],
+           $12::numeric[], $13::numeric[], $14::numeric[], $15::numeric[]
+         ) AS t(lo, ic, nm, ctn, pk, q, b, r, d, da, n, nrv, cb, ca)`,
         [
           purchaseNo,
-          idx + 1,
-          itemCode,
-          String(l.name || ''),
-          toNum(l.ctn, 0),
-          toNum(l.pack, 1),
-          toNum(l.qty, 0),
-          toNum(l.bon, 0),
-          toNum(l.rate, 0),
-          toNum(l.disc, 0),
-          toNum(l.discAmt, 0),
-          toNum(l.net, 0),
-          toNumOrNull(l.nrv),
-          toNumOrNull(l.costBefore),
-          toNumOrNull(l.costAfter),
+          lineOrders,
+          itemCodes,
+          itemNames,
+          ctns,
+          packs,
+          qtys,
+          bons,
+          rates,
+          discs,
+          discAmts,
+          nets,
+          nrvs,
+          costBefores,
+          costAfters,
         ],
       );
     }
@@ -666,31 +750,55 @@ export async function syncMetaEntry(client, metaKey, val) {
     }
   } else if (k === 'lists' && val && typeof val === 'object') {
     const listKinds = ['company', 'group', 'category', 'type', 'city', 'town', 'custType'];
+    const mKinds = [];
+    const mVals = [];
+    const seenList = new Set();
     for (const kind of listKinds) {
       const arr = val[kind];
       if (!Array.isArray(arr)) continue;
       for (const item of arr) {
         const clean = String(item || '').trim();
         if (!clean) continue;
-        await client.query(
-          'INSERT INTO master_lists (list_kind, value) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-          [kind, clean],
-        );
+        const uniq = `${kind}\0${clean}`;
+        if (seenList.has(uniq)) continue;
+        seenList.add(uniq);
+        mKinds.push(kind);
+        mVals.push(clean);
       }
+    }
+    if (mKinds.length) {
+      await client.query(
+        `INSERT INTO master_lists (list_kind, value)
+         SELECT k, v FROM UNNEST($1::text[], $2::text[]) AS t(k, v)
+         ON CONFLICT DO NOTHING`,
+        [mKinds, mVals],
+      );
     }
     const smNames = Array.isArray(val.salesman) ? val.salesman : [];
     const smInfoMap = new Map(
       (Array.isArray(val.smInfo) ? val.smInfo : []).map((s) => [String(s?.name || '').toLowerCase(), s]),
     );
+    const sNames = [];
+    const sTels = [];
+    const sCnics = [];
+    const sAddrs = [];
+    const seenSm = new Set();
     for (const nm of smNames) {
       const name = String(nm || '').trim();
-      if (!name) continue;
+      if (!name || seenSm.has(name)) continue;
+      seenSm.add(name);
       const info = smInfoMap.get(name.toLowerCase()) || {};
+      sNames.push(name);
+      sTels.push(String(info.tel || ''));
+      sCnics.push(String(info.cnic || ''));
+      sAddrs.push(String(info.address || ''));
+    }
+    if (sNames.length) {
       await client.query(
         `INSERT INTO salesmen (name, tel, cnic, address, active)
-         VALUES ($1,$2,$3,$4,TRUE)
+         SELECT n, t, c, a, TRUE FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[]) AS t(n, t, c, a)
          ON CONFLICT (name) DO UPDATE SET tel = EXCLUDED.tel, cnic = EXCLUDED.cnic, address = EXCLUDED.address`,
-        [name, String(info.tel || ''), String(info.cnic || ''), String(info.address || '')],
+        [sNames, sTels, sCnics, sAddrs],
       );
     }
   } else if (k === 'billpay' && Array.isArray(val)) {
@@ -1035,6 +1143,70 @@ async function clearStoreData(client, store) {
   }
 }
 
+async function preEnsureBatchStubs(client, ops) {
+  const custMap = new Map();
+  const supMap = new Map();
+  const itemMap = new Map();
+
+  for (const op of ops) {
+    if (!op || op.op === 'delete' || op.op === 'clear') continue;
+    const v = op.value;
+    if (op.store === 'bills' && v) {
+      const ck = String(v.custKey || '').trim();
+      if (ck && !custMap.has(ck)) custMap.set(ck, String(v.customer || v.name || ck));
+      if (Array.isArray(v.lines)) {
+        for (const l of v.lines) {
+          const code = Number(l?.code);
+          if (Number.isInteger(code) && code > 0 && !itemMap.has(code)) {
+            itemMap.set(code, String(l?.name || `Item #${code}`));
+          }
+        }
+      }
+    } else if (op.store === 'purchases' && v) {
+      const sk = String(v.supplierKey || '').trim() || 'general supplier';
+      if (!supMap.has(sk)) supMap.set(sk, String(v.supplier || sk));
+      if (Array.isArray(v.lines)) {
+        for (const l of v.lines) {
+          const code = Number(l?.code);
+          if (Number.isInteger(code) && code > 0 && !itemMap.has(code)) {
+            itemMap.set(code, String(l?.name || `Item #${code}`));
+          }
+        }
+      }
+    } else if ((op.store === 'payments' || op.store === 'notes') && Array.isArray(v?.lines)) {
+      for (const l of v.lines) {
+        const sk = String(l?.supplierKey || '').trim() || 'general supplier';
+        if (!supMap.has(sk)) supMap.set(sk, String(l?.supplier || sk));
+      }
+    }
+  }
+
+  if (custMap.size > 0) {
+    await client.query(
+      `INSERT INTO customers (cust_key, name, opening_balance)
+       SELECT k, n, 0 FROM UNNEST($1::text[], $2::text[]) AS t(k, n)
+       ON CONFLICT (cust_key) DO NOTHING`,
+      [Array.from(custMap.keys()), Array.from(custMap.values())],
+    );
+  }
+  if (supMap.size > 0) {
+    await client.query(
+      `INSERT INTO suppliers (supplier_key, name, opening_balance)
+       SELECT k, n, 0 FROM UNNEST($1::text[], $2::text[]) AS t(k, n)
+       ON CONFLICT (supplier_key) DO NOTHING`,
+      [Array.from(supMap.keys()), Array.from(supMap.values())],
+    );
+  }
+  if (itemMap.size > 0) {
+    await client.query(
+      `INSERT INTO items (code, item_name)
+       SELECT c, n FROM UNNEST($1::int[], $2::text[]) AS t(c, n)
+       ON CONFLICT (code) DO NOTHING`,
+      [Array.from(itemMap.keys()), Array.from(itemMap.values())],
+    );
+  }
+}
+
 export async function applySyncOps(client, ops) {
   if (!Array.isArray(ops) || ops.length === 0) return;
 
@@ -1084,11 +1256,14 @@ export async function applySyncOps(client, ops) {
     else if (op.store === 'items') await upsertItem(client, op.value);
   }
 
-  for (const op of regularBills) await upsertBill(client, op.value);
-  for (const op of returnBills) await upsertBill(client, op.value);
+  // Batch-ensure any referenced customers/suppliers/items in 3 queries instead of per-row loops
+  await preEnsureBatchStubs(client, [...regularBills, ...returnBills, ...txDocs]);
+
+  for (const op of regularBills) await upsertBill(client, op.value, true);
+  for (const op of returnBills) await upsertBill(client, op.value, true);
 
   for (const op of txDocs) {
-    if (op.store === 'purchases') await upsertPurchase(client, op.value);
+    if (op.store === 'purchases') await upsertPurchase(client, op.value, true);
     else if (op.store === 'payments') await upsertSupplierVoucher(client, op.value, 'payment');
     else if (op.store === 'notes') await upsertSupplierVoucher(client, op.value, 'debit');
   }

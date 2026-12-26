@@ -40,7 +40,32 @@ const pool = new pg.Pool({
   connectionString: connStr,
   ssl: { rejectUnauthorized: false },
   max: 10,
+  idleTimeoutMillis: 20000,
+  connectionTimeoutMillis: 15000,
+  keepAlive: true,
 });
+
+pool.on('error', (err) => {
+  console.error('PG pool idle error (recovered automatically on next query):', err.message);
+});
+
+async function withPgRetry(fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    const code = err && typeof err === 'object' ? String(err.code || '') : '';
+    const msg = err instanceof Error ? err.message : String(err);
+    const transient =
+      code === 'ECONNRESET' ||
+      code === 'ETIMEDOUT' ||
+      code === 'EPIPE' ||
+      code === '57P01' ||
+      code === '57P03' ||
+      /Connection terminated|closed unexpectedly|timeout/i.test(msg);
+    if (!transient) throw err;
+    return await fn();
+  }
+}
 
 const PORT = Number(process.env.PORT || 4180);
 
@@ -79,16 +104,19 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://localhost:${PORT}`);
 
     if (req.method === 'GET' && url.pathname === '/api/health') {
-      const { rows } = await pool.query('SELECT NOW() AS server_time, current_database() AS db');
-      const { rows: cnts } = await pool.query(`
-        SELECT
-          (SELECT COUNT(*)::int FROM items) AS items,
-          (SELECT COUNT(*)::int FROM bills) AS bills,
-          (SELECT COUNT(*)::int FROM purchases) AS purchases,
-          (SELECT COUNT(*)::int FROM customers) AS customers,
-          (SELECT COUNT(*)::int FROM suppliers) AS suppliers
-      `);
-      json(res, 200, { ok: true, ...rows[0], counts: cnts[0] });
+      const data = await withPgRetry(async () => {
+        const { rows } = await pool.query('SELECT NOW() AS server_time, current_database() AS db');
+        const { rows: cnts } = await pool.query(`
+          SELECT
+            (SELECT COUNT(*)::int FROM items) AS items,
+            (SELECT COUNT(*)::int FROM bills) AS bills,
+            (SELECT COUNT(*)::int FROM purchases) AS purchases,
+            (SELECT COUNT(*)::int FROM customers) AS customers,
+            (SELECT COUNT(*)::int FROM suppliers) AS suppliers
+        `);
+        return { ok: true, ...rows[0], counts: cnts[0] };
+      });
+      json(res, 200, data);
       return;
     }
 
@@ -99,9 +127,11 @@ const server = http.createServer(async (req, res) => {
         json(res, 400, { ok: false, error: 'Missing credentials' });
         return;
       }
-      const { rows } = await pool.query(
-        'SELECT user_key, username, password_hash, is_admin, perms FROM pos_users WHERE user_key = $1',
-        [key],
+      const { rows } = await withPgRetry(() =>
+        pool.query(
+          'SELECT user_key, username, password_hash, is_admin, perms FROM pos_users WHERE user_key = $1',
+          [key],
+        ),
       );
       if (rows.length === 0 || rows[0].password_hash !== passwordHash) {
         json(res, 401, { ok: false, error: 'Invalid credentials' });
@@ -117,13 +147,15 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname === '/api/sync/pull') {
       const since = url.searchParams.get('since') || '';
-      const client = await pool.connect();
-      try {
-        const result = await pullFromNeon(client, since);
-        json(res, 200, result);
-      } finally {
-        client.release();
-      }
+      const result = await withPgRetry(async () => {
+        const client = await pool.connect();
+        try {
+          return await pullFromNeon(client, since);
+        } finally {
+          client.release();
+        }
+      });
+      json(res, 200, result);
       return;
     }
 
@@ -133,35 +165,39 @@ const server = http.createServer(async (req, res) => {
         json(res, 400, { ok: false, error: 'Invalid ops array' });
         return;
       }
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        await applySyncOps(client, ops);
-        await client.query('COMMIT');
-        json(res, 200, { ok: true, applied: ops.length, syncedAt: new Date().toISOString() });
-      } catch (e) {
-        await client.query('ROLLBACK');
-        throw e;
-      } finally {
-        client.release();
-      }
+      await withPgRetry(async () => {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          await applySyncOps(client, ops);
+          await client.query('COMMIT');
+        } catch (e) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw e;
+        } finally {
+          client.release();
+        }
+      });
+      json(res, 200, { ok: true, applied: ops.length, syncedAt: new Date().toISOString() });
       return;
     }
 
     if (req.method === 'POST' && url.pathname === '/api/sync/push') {
       const snap = await readBody(req);
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        await pushFullSnapshot(client, snap);
-        await client.query('COMMIT');
-        json(res, 200, { ok: true, syncedAt: new Date().toISOString() });
-      } catch (e) {
-        await client.query('ROLLBACK');
-        throw e;
-      } finally {
-        client.release();
-      }
+      await withPgRetry(async () => {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          await pushFullSnapshot(client, snap);
+          await client.query('COMMIT');
+        } catch (e) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw e;
+        } finally {
+          client.release();
+        }
+      });
+      json(res, 200, { ok: true, syncedAt: new Date().toISOString() });
       return;
     }
 

@@ -17,7 +17,7 @@ export interface TxOptions {
 }
 
 const INTERNAL_META_KEYS = new Set(['autobackup', 'sync_state']);
-const OUTBOX_CHUNK_SIZE = 200;
+const OUTBOX_CHUNK_SIZE = 40;
 
 function isSyncableOp(o: DbOp): boolean {
   if (o.store === 'meta' && o.key !== undefined && INTERNAL_META_KEYS.has(String(o.key))) {

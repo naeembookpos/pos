@@ -4,7 +4,7 @@ import { usePos } from '../../context/PosContext';
 import { STORE } from '../../constants/storeConfig';
 import { applyPwaUpdate, promptPwaInstall, useOfflinePwa } from '../../pwa/offlinePwa';
 import type { PosWindow } from '../../types/pos';
-import { checkNeonHealth } from '../../db/neonSync';
+import { checkNeonHealth, getApiBaseUrl, setApiBaseUrl } from '../../db/neonSync';
 import { triggerManualSync, useSyncStatus } from '../../db/syncEngine';
 import { formatTerminalLabel, getTerminalId, setTerminalId, TERMINAL_BAND } from '../../utils/terminal';
 
@@ -26,12 +26,20 @@ export const AboutWindow: React.FC<{ win: PosWindow }> = ({ win }) => {
   const [checkBusy, setCheckBusy] = useState(false);
   const [cloudStatus, setCloudStatus] = useState<string>('');
   const [terminalId, setTerminalIdState] = useState<number>(() => getTerminalId());
+  const [apiUrlInput, setApiUrlInput] = useState<string>(() => getApiBaseUrl());
 
   const handleTerminalChange = (nextId: number) => {
     const saved = setTerminalId(nextId);
     setTerminalIdState(saved);
     bumpRefresh();
     toast(`Active terminal set to ${formatTerminalLabel(saved)}`);
+  };
+
+  const handleSaveApiUrl = async () => {
+    const clean = setApiBaseUrl(apiUrlInput);
+    setApiUrlInput(clean);
+    toast(clean ? `Cloud API URL set to ${clean}` : 'Using local /api proxy');
+    await handleCheck();
   };
 
   const handleCheck = async () => {
@@ -47,8 +55,9 @@ export const AboutWindow: React.FC<{ win: PosWindow }> = ({ win }) => {
           ? `Connected (${h.db}): ${h.counts.items} items, ${h.counts.bills} bills, ${h.counts.purchases} purchases`
           : 'Connected',
       );
-    } catch {
-      setCloudStatus('API offline (run "npm run api" to connect Neon Cloud SQL)');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setCloudStatus(msg);
     } finally {
       setCheckBusy(false);
     }
@@ -62,12 +71,12 @@ export const AboutWindow: React.FC<{ win: PosWindow }> = ({ win }) => {
       toast('You are offline. Changes are queued safely in IndexedDB.', true);
       return;
     }
-    const ok = await triggerManualSync({ fullSnapshot: true });
-    if (ok) {
+    const res = await triggerManualSync({ fullSnapshot: true });
+    if (res.ok) {
       setCloudStatus(`Push & pull sync complete at ${new Date().toLocaleTimeString()}`);
       toast('Synced POS data with Neon PostgreSQL Cloud');
     } else {
-      const msg = sync.lastError || 'Sync failed (is "npm run api" running?)';
+      const msg = res.error || 'Sync failed (is "npm run api" running?)';
       setCloudStatus(msg);
       toast('Cloud sync failed: ' + msg, true);
     }
@@ -79,12 +88,12 @@ export const AboutWindow: React.FC<{ win: PosWindow }> = ({ win }) => {
       toast('You are offline.', true);
       return;
     }
-    const ok = await triggerManualSync({ fullPull: true });
-    if (ok) {
+    const res = await triggerManualSync({ fullPull: true });
+    if (res.ok) {
       setCloudStatus(`Pulled latest Neon Cloud snapshot at ${new Date().toLocaleTimeString()}`);
       toast('Downloaded latest data from Neon PostgreSQL Cloud');
     } else {
-      const msg = sync.lastError || 'Pull failed (is "npm run api" running?)';
+      const msg = res.error || 'Pull failed (is "npm run api" running?)';
       setCloudStatus(msg);
       toast('Cloud pull failed: ' + msg, true);
     }
@@ -104,9 +113,11 @@ export const AboutWindow: React.FC<{ win: PosWindow }> = ({ win }) => {
       ? `Syncing (${sync.pendingOps} pending)...`
       : sync.pendingOps > 0
         ? `${sync.pendingOps} queued operation(s)${sync.lastError ? ` • Retry pending (${sync.lastError})` : ''}`
-        : sync.lastSyncedAt
-          ? `Synced (push: ${new Date(sync.lastSyncedAt).toLocaleTimeString()}${sync.lastPulledAt ? `, pull: ${new Date(sync.lastPulledAt).toLocaleTimeString()}` : ''})`
-          : 'Idle • Push & pull sync active';
+        : sync.lastError
+          ? `Sync error: ${sync.lastError}`
+          : sync.lastSyncedAt
+            ? `Synced (push: ${new Date(sync.lastSyncedAt).toLocaleTimeString()}${sync.lastPulledAt ? `, pull: ${new Date(sync.lastPulledAt).toLocaleTimeString()}` : ''})`
+            : 'Idle • Push & pull sync active';
 
   const rangePreview =
     terminalId <= 1
@@ -137,8 +148,21 @@ export const AboutWindow: React.FC<{ win: PosWindow }> = ({ win }) => {
           </select>
           <span style={{ color: '#475569', fontSize: 11.5 }}>{rangePreview}</span>
         </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, marginBottom: 4 }}>
+          <b>API Server:</b>
+          <input
+            type="url"
+            placeholder="Auto (/api local proxy) or https://your-api.onrender.com"
+            value={apiUrlInput}
+            onChange={(e) => setApiUrlInput(e.target.value)}
+            style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '3px 6px', borderRadius: 4, border: '1px solid #94a3b8' }}
+          />
+          <button type="button" className="wbtn" style={{ padding: '2px 8px', fontSize: 12 }} onClick={() => void handleSaveApiUrl()}>
+            Save
+          </button>
+        </div>
         <div><b>Connection:</b> <span style={{ color: pwa.online ? '#047857' : '#b45309', fontWeight: 700 }}>{pwa.online ? 'Online' : 'Offline Mode'}</span></div>
-        <div><b>Auto-Sync Queue:</b> {autoSyncLabel}</div>
+        <div><b>Auto-Sync Queue:</b> <span style={sync.lastError ? { color: '#b91c1c', fontWeight: 600 } : undefined}>{autoSyncLabel}</span></div>
         <div><b>Offline App (PWA):</b> {pwaLabel}</div>
         <div><b>Cloud SQL:</b> Neon PostgreSQL (36 tables &amp; views)</div>
         <div><b>Items:</b> {items.length.toLocaleString()}</div>

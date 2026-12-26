@@ -1,6 +1,36 @@
 import type { PosDataSnapshot } from '../context/PosContext';
 import type { DbOp } from './indexedDb';
 
+const API_BASE_KEY = 'nbd_api_base';
+
+export function getApiBaseUrl(): string {
+  try {
+    const saved = localStorage.getItem(API_BASE_KEY);
+    if (saved && saved.trim()) return saved.trim().replace(/\/+$/, '');
+  } catch {
+    // ignore storage blocked
+  }
+  const envBase = (import.meta.env.VITE_API_BASE as string | undefined) || '';
+  return envBase.trim().replace(/\/+$/, '');
+}
+
+export function setApiBaseUrl(url: string): string {
+  const clean = url.trim().replace(/\/+$/, '');
+  try {
+    if (clean) localStorage.setItem(API_BASE_KEY, clean);
+    else localStorage.removeItem(API_BASE_KEY);
+  } catch {
+    // ignore storage blocked
+  }
+  return clean;
+}
+
+export function apiUrl(route: string): string {
+  const base = getApiBaseUrl();
+  if (!base) return route;
+  return route.startsWith('/') ? `${base}${route}` : `${base}/${route}`;
+}
+
 export interface NeonHealthResponse {
   ok: boolean;
   db?: string;
@@ -30,8 +60,16 @@ export interface NeonPullPayload extends Partial<PosDataSnapshot> {
 async function fetchJsonWithTimeout<T>(url: string, init: RequestInit, timeoutMs: number): Promise<T> {
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
+  const fullUrl = apiUrl(url);
   try {
-    const res = await fetch(url, { ...init, signal: ctrl.signal });
+    const res = await fetch(fullUrl, { ...init, signal: ctrl.signal });
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json') && !ct.includes('json')) {
+      const targetHint = getApiBaseUrl() || 'local /api proxy';
+      throw new Error(
+        `API unreachable at ${targetHint} (HTTP ${res.status}). Start "npm run api" or set Cloud API URL in Help › About.`,
+      );
+    }
     const data = (await res.json().catch(() => ({}))) as T & { ok?: boolean; error?: string };
     if (!res.ok) {
       throw new Error(data.error || `HTTP ${res.status}`);
@@ -39,7 +77,10 @@ async function fetchJsonWithTimeout<T>(url: string, init: RequestInit, timeoutMs
     return data;
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('Request timed out');
+      throw new Error('Request timed out — API slow or unreachable');
+    }
+    if (err instanceof TypeError) {
+      throw new Error('Cannot connect to API server (is "npm run api" running?)');
     }
     throw err;
   } finally {
@@ -48,7 +89,7 @@ async function fetchJsonWithTimeout<T>(url: string, init: RequestInit, timeoutMs
 }
 
 export async function checkNeonHealth(): Promise<NeonHealthResponse> {
-  return fetchJsonWithTimeout<NeonHealthResponse>('/api/health', { method: 'GET' }, 4500);
+  return fetchJsonWithTimeout<NeonHealthResponse>('/api/health', { method: 'GET' }, 8000);
 }
 
 export async function pushOutboxOpsToNeon(
@@ -66,7 +107,7 @@ export async function pushOutboxOpsToNeon(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ops }),
     },
-    18000,
+    45000,
   );
   if (!data.ok) throw new Error(data.error || 'Sync failed');
   return {
@@ -86,7 +127,7 @@ export async function syncSnapshotToNeon(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(snapshot),
     },
-    30000,
+    90000,
   );
   if (!data.ok) throw new Error(data.error || 'Sync failed');
   return { ok: true, syncedAt: data.syncedAt || new Date().toISOString() };
@@ -97,7 +138,7 @@ export async function pullChangesFromNeon(since?: string | null): Promise<NeonPu
   const data = await fetchJsonWithTimeout<NeonPullPayload>(
     `/api/sync/pull${q}`,
     { method: 'GET' },
-    25000,
+    45000,
   );
   if (!data.ok) throw new Error('Pull sync failed');
   return data;

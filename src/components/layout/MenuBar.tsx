@@ -469,9 +469,21 @@ export const MenuBar: React.FC = () => {
                       );
                       return;
                     }
-                    void triggerManualSync({ fullSnapshot: false }).then((ok) => {
-                      if (ok) toast('Synced changes with Neon SQL.');
-                      else toast('Sync paused (API offline or busy) — changes stay queued safely.', true);
+                    if (sync.busy) {
+                      toast('Sync already in progress — please wait...');
+                      return;
+                    }
+                    void triggerManualSync({ fullSnapshot: false }).then((res) => {
+                      if (res.ok) {
+                        toast('Synced changes with Neon SQL.');
+                      } else if (res.alreadyBusy) {
+                        toast('Sync still finishing — please wait...');
+                      } else {
+                        toast(
+                          `Sync paused: ${res.error || 'API offline'} — changes stay queued safely.`,
+                          true,
+                        );
+                      }
                     });
                   }}
                 >
