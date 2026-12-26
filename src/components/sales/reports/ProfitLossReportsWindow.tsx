@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { usePos } from '../../../context/PosContext';
 import { PLS_REPORTS } from '../../../constants/storeConfig';
 import type { Bill, PosWindow } from '../../../types/pos';
@@ -30,11 +30,20 @@ interface LineFact {
 export const ProfitLossReportsWindow: React.FC<{
   win: PosWindow;
   props?: ProfitLossProps;
-}> = ({ props }) => {
-  const { bills, items, customers, lists, itemByCode, findCustomer, curName, prn } = usePos();
+}> = ({ win, props }) => {
+  const { bills, items, customers, lists, itemByCode, findCustomer, registerWinHandlers, curName, prn } =
+    usePos();
   const t = todayISO();
 
   const [repId, setRepId] = useState(props?.reportId || PLS_REPORTS[0].id);
+
+  useEffect(() => {
+    registerWinHandlers(win.id, {
+      api: {
+        setReport: (id: string) => setRepId(id),
+      },
+    });
+  }, [win.id, registerWinHandlers]);
   const [view, setView] = useState<'summary' | 'detail'>('summary');
   const [sortBy, setSortBy] = useState<'name' | 'sale' | 'profit' | 'pct'>('profit');
   const [from, setFrom] = useState(t.slice(0, 8) + '01');

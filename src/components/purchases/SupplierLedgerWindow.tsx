@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { usePos } from '../../context/PosContext';
 import type { PosWindow } from '../../types/pos';
 import { balText, esc, fmtDate, fmtM, todayISO } from '../../utils/format';
@@ -14,7 +14,7 @@ export interface SupplierLedgerProps {
 export const SupplierLedgerWindow: React.FC<{
   win: PosWindow;
   props?: SupplierLedgerProps;
-}> = ({ props }) => {
+}> = ({ win, props }) => {
   const {
     suppliers,
     purchases,
@@ -23,6 +23,7 @@ export const SupplierLedgerWindow: React.FC<{
     findSupplier,
     billTemplateCtx,
     openDocViewer,
+    registerWinHandlers,
     curName,
     prn,
   } = usePos();
@@ -34,6 +35,14 @@ export const SupplierLedgerWindow: React.FC<{
   const [supKey, setSupKey] = useState(
     props?.supKey || sortedSups.find((s) => s.key !== GENERAL_KEY)?.key || sortedSups[0]?.key || '',
   );
+
+  useEffect(() => {
+    registerWinHandlers(win.id, {
+      api: {
+        setSupplier: (key: string) => setSupKey(key),
+      },
+    });
+  }, [win.id, registerWinHandlers]);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState(todayISO());
 

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { usePos } from '../../context/PosContext';
 import { MONTHS, PR_TITLES, STORE } from '../../constants/storeConfig';
 import type { PosWindow, Purchase } from '../../types/pos';
@@ -41,11 +41,19 @@ interface FlatPLine {
 export const PurchaseReportsWindow: React.FC<{
   win: PosWindow;
   props?: PurchaseReportsProps;
-}> = ({ props }) => {
-  const { purchases, suppliers, items, itemByCode, lists, curName, prn } = usePos();
+}> = ({ win, props }) => {
+  const { purchases, suppliers, items, itemByCode, lists, registerWinHandlers, curName, prn } = usePos();
   const t = todayISO();
 
   const [repIdx, setRepIdx] = useState<number>(props?.reportIdx ?? 0);
+
+  useEffect(() => {
+    registerWinHandlers(win.id, {
+      api: {
+        setNo: (no: number) => setRepIdx(Math.max(0, (Number(no) || 1) - 1)),
+      },
+    });
+  }, [win.id, registerWinHandlers]);
   const [from, setFrom] = useState(t.slice(0, 8) + '01');
   const [to, setTo] = useState(t);
   const [type, setType] = useState<'all' | 'p' | 'r'>('all');

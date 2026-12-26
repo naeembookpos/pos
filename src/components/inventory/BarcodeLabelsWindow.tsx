@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { usePos } from '../../context/PosContext';
 import type { Item, LabelSizeConfig, PosWindow } from '../../types/pos';
 import { fmtN, toNum } from '../../utils/format';
@@ -34,9 +34,19 @@ export const BarcodeLabelsWindow: React.FC<{
   win: PosWindow;
   props?: BarcodeLabelsProps;
 }> = ({ win, props }) => {
-  const { items, purchases, stockOf, prn, savePrn, toast, closeWin } = usePos();
+  const { items, purchases, stockOf, prn, savePrn, toast, registerWinHandlers, closeWin } = usePos();
 
   const [layout, setLayout] = useState<'one' | 'two' | 'three' | 'sheet'>(props?.layout || 'one');
+
+  useEffect(() => {
+    registerWinHandlers(win.id, {
+      api: {
+        setLayout: (l: string) => {
+          if (l === 'one' || l === 'two' || l === 'three' || l === 'sheet') setLayout(l);
+        },
+      },
+    });
+  }, [win.id, registerWinHandlers]);
   const [queue, setQueue] = useState<QueueRow[]>([]);
   const [itemText, setItemText] = useState('');
   const [qtyText, setQtyText] = useState('1');

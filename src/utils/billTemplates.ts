@@ -415,18 +415,20 @@ export function a4BillHTML(b: Bill, dup: boolean, ctx: BillTemplateCtx): string 
     '@page{size:A4;margin:8mm}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
     'html,body{margin:0;padding:0}body{font-family:"Times New Roman",Times,serif;font-size:13px;font-weight:400;color:#000}' +
     '.pg{display:block}.end{break-inside:avoid;page-break-inside:avoid;margin-top:6px}' +
-    '.hd{position:relative}.hd img{display:block;width:100%;height:auto}' +
-    '.dup{position:absolute;left:8%;bottom:6%;font:bold 21px Arial,Helvetica,sans-serif;text-decoration:underline;background:#fff;padding:0 6px}' +
-    '.ph{margin:4px 0;text-align:center;font:bold 13px Arial,Helvetica,sans-serif}' +
+    '.hd{position:relative;text-align:center}.hd img{display:block;width:auto;max-width:100%;height:15mm;margin:0 auto}' +
+    '.dup{position:absolute;left:4%;bottom:4%;font:bold 14px Arial,Helvetica,sans-serif;text-decoration:underline;background:#fff;padding:0 5px}' +
+    '.ph{margin:2px 0 3px;text-align:center;font:bold 12px Arial,Helvetica,sans-serif}' +
     '.ln{border-top:1.5px solid #000}' +
-    '.r1{display:flex;align-items:flex-end;margin-top:12px;position:relative;height:34px}.r1 .no{font-size:19px;font-weight:700}' +
-    '.r1 .tt{position:absolute;left:0;right:0;text-align:center;font-size:25px;font-style:italic}' +
-    '.r2{display:flex;align-items:baseline;gap:34px;margin:8px 0 0 14px;font-size:15px}.r2 b{font-size:16px}' +
-    '.r3{display:flex;justify-content:space-between;margin-top:14px;font-size:14px}' +
-    'table.it{width:100%;border-collapse:collapse;margin-top:10px}' +
-    'table.it th{padding:5px 4px;font-size:13px;font-weight:700;border-top:1px solid #000;border-bottom:1px solid #000;text-align:left}' +
-    'table.it td{padding:4px;font-size:13px;vertical-align:top}table.it tbody tr{border-bottom:1.5px dotted #000}' +
-    '.c{text-align:center}.r{text-align:right}th.r{text-align:right}th.c{text-align:center}td.nm{width:42%}' +
+    '.tt{text-align:center;font-size:21px;font-style:italic;margin-top:4px}' +
+    '.meta{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-top:4px;font-size:13.5px}' +
+    '.meta-l .r2{display:flex;align-items:baseline;gap:24px;margin-left:14px;font-size:14px}.meta-l .r2 b{font-size:15px}' +
+    '.meta-l .r3{margin-top:4px;font-size:13.5px}' +
+    '.meta-r{text-align:right;flex-shrink:0}.meta-r .no{font-size:18px;font-weight:700;line-height:1.15;margin-bottom:3px}' +
+    'table.it{width:100%;border-collapse:collapse;margin-top:7px}' +
+    'table.it th{padding:4px 5px;font-size:12.5px;font-weight:700;border-top:1px solid #000;border-bottom:1px solid #000;text-align:left;white-space:nowrap}' +
+    'table.it td{padding:4px 5px;font-size:13px;vertical-align:top;font-variant-numeric:tabular-nums}table.it tbody tr{border-bottom:1.5px dotted #000}' +
+    'table.it thead th:nth-child(1){width:5%}table.it thead th:nth-child(2){width:8%}table.it thead th:nth-child(4){width:6%}table.it thead th:nth-child(5){width:10%}table.it thead th:nth-child(6){width:10%}table.it thead th:nth-child(7){width:7%}table.it thead th:nth-child(8){width:13%}' +
+    '.c{text-align:center}.r{text-align:right}table.it th.r{text-align:right}table.it th.c{text-align:center}td.nm{width:41%}' +
     'thead{display:table-header-group}tr{page-break-inside:avoid}' +
     '.tots{display:flex;justify-content:flex-end;align-items:baseline;margin-top:6px;gap:26px}' +
     '.tots .pt{font-size:14px;font-weight:700}.tots .net{font-size:22px;font-weight:700}' +
@@ -449,11 +451,11 @@ export function a4BillHTML(b: Bill, dup: boolean, ctx: BillTemplateCtx): string 
     '<div class="ph">Ph#: ' +
     esc(STORE.phone) +
     '</div><div class="ln"></div>' +
-    '<div class="r1"><span class="no">' +
-    b.no +
-    '</span><span class="tt">' +
+    '<div class="tt">' +
     title +
-    '</span></div>' +
+    '</div>' +
+    '<div class="meta">' +
+    '<div class="meta-l">' +
     '<div class="r2"><span><b>Bill#</b></span><span><b>' +
     dayNoOf(b, ctx.bills) +
     '</b></span><span>Date: ' +
@@ -461,15 +463,22 @@ export function a4BillHTML(b: Bill, dup: boolean, ctx: BillTemplateCtx): string 
     ' ' +
     timeOf(b) +
     '</span></div>' +
-    '<div class="r3"><span><b>Sold To:</b> ' +
+    '<div class="r3"><b>Sold To:</b> ' +
     esc(who) +
     (b.ref ? ' &nbsp; Ref#: ' + esc(b.ref) : '') +
-    '</span>' +
-    '<span>' +
+    '</div>' +
+    '</div>' +
+    '<div class="meta-r">' +
+    '<div class="no">' +
+    b.no +
+    '</div>' +
+    '<div>' +
     (T && b.bookedBy ? 'Salesmen: ' + esc(b.bookedBy) + ' &nbsp; ' : '') +
     'Sold by: ' +
     esc(b.soldBy || ctx.curUserName) +
-    '</span></div>' +
+    '</div>' +
+    '</div>' +
+    '</div>' +
     (T && b.note
       ? '<div style="margin-top:4px;font-size:12px">Note: ' + esc(b.note) + '</div>'
       : '') +

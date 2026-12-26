@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { usePos } from '../../context/PosContext';
 import type { Bill, CustReceipt, PosWindow } from '../../types/pos';
 import { balText, esc, fmtDate, fmtM, todayISO } from '../../utils/format';
@@ -14,7 +14,7 @@ export interface CustomerLedgerProps {
 export const CustomerLedgerWindow: React.FC<{
   win: PosWindow;
   props?: CustomerLedgerProps;
-}> = ({ props }) => {
+}> = ({ win, props }) => {
   const {
     customers,
     bills,
@@ -24,6 +24,7 @@ export const CustomerLedgerWindow: React.FC<{
     findCustomer,
     billTemplateCtx,
     openDocViewer,
+    registerWinHandlers,
     curName,
     prn,
   } = usePos();
@@ -38,6 +39,14 @@ export const CustomerLedgerWindow: React.FC<{
   );
 
   const [cKey, setCKey] = useState(props?.custKey || sortedCusts[0]?.key || '');
+
+  useEffect(() => {
+    registerWinHandlers(win.id, {
+      api: {
+        setCustomer: (key: string) => setCKey(key),
+      },
+    });
+  }, [win.id, registerWinHandlers]);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState(todayISO());
 

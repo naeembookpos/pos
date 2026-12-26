@@ -126,18 +126,44 @@ function renderWindowBody(win: PosWindow): React.ReactNode {
     case 'cashSales':
       return <CashSalesReportWindow win={win} />;
     case 'saleSummary':
-      return <SaleSummaryReportWindow win={win} />;
+      return (
+        <SaleSummaryReportWindow
+          win={win}
+          props={{
+            startMode: p.startMode as
+              | 'date'
+              | 'time'
+              | 'bill'
+              | 'user'
+              | 'dated'
+              | 'section'
+              | undefined,
+          }}
+        />
+      );
     case 'plsReports':
       return <ProfitLossReportsWindow win={win} props={{ reportId: p.startId as string | undefined }} />;
     case 'itemSaleDetail':
-      return <ItemSaleDetailWindow win={win} />;
+      return (
+        <ItemSaleDetailWindow
+          win={win}
+          props={{
+            initCode: p.initCode as number | undefined,
+            initFrom: p.initFrom as string | undefined,
+            initTo: p.initTo as string | undefined,
+            initKind: p.initKind as 'all' | 'retail' | 'trade' | undefined,
+          }}
+        />
+      );
     case 'userSummary':
       return <UserSaleSummaryWindow win={win} />;
-    case 'returnReports': {
-      const tab = String(p.startTab || 'stock');
-      const mode = tab === 'item' ? 'item' : tab === 'bill' ? 'bill' : 'summary';
-      return <ReturnReportsWindow win={win} props={{ mode }} />;
-    }
+    case 'returnReports':
+      return (
+        <ReturnReportsWindow
+          win={win}
+          props={{ startTab: (p.startTab as 'stock' | 'item' | 'bill') || 'stock' }}
+        />
+      );
     case 'soldItems':
       return (
         <SoldItemsReportsWindow
@@ -151,11 +177,17 @@ function renderWindowBody(win: PosWindow): React.ReactNode {
       return <OutstandingReportsWindow win={win} props={{ reportId: p.startId as string | undefined }} />;
     case 'custLedger':
       return <CustomerLedgerWindow win={win} props={{ custKey: (p.initKey || p.custKey) as string | undefined }} />;
-    case 'customerReports': {
-      const id = String(p.startId || 'bills');
-      const mode = id === 'bills' ? 'bills' : id === 'balances' ? 'balances' : 'activity';
-      return <CustomerDetailReportsWindow win={win} props={{ mode }} />;
-    }
+    case 'customerReports':
+      return (
+        <CustomerDetailReportsWindow
+          win={win}
+          props={{
+            startId:
+              (p.startId as 'bills' | 'receipt' | 'debit' | 'credit' | 'one' | 'company') ||
+              'bills',
+          }}
+        />
+      );
     case 'kitMaster':
       return <KitMasterWindow win={win} />;
     case 'syllabus':
@@ -215,11 +247,13 @@ function renderWindowBody(win: PosWindow): React.ReactNode {
           props={{ adjType: (p.type as 'in' | 'out' | 'audit') || 'in' }}
         />
       );
-    case 'adjReport': {
-      const tp = String(p.type || 'all');
-      const mode = tp === 'in' ? 'in-det' : tp === 'out' ? 'out-det' : 'all-det';
-      return <StockAdjReportWindow win={win} props={{ mode }} />;
-    }
+    case 'adjReport':
+      return (
+        <StockAdjReportWindow
+          win={win}
+          props={{ adjType: (p.type as 'in' | 'out' | 'audit') || 'in' }}
+        />
+      );
     case 'whEntry':
       return <WarehouseEntryWindow win={win} props={{ whType: (p.type as 'in' | 'out') || 'in' }} />;
     case 'whStock':
@@ -240,7 +274,7 @@ function renderWindowBody(win: PosWindow): React.ReactNode {
         />
       );
     case 'itemMovement':
-      return <ItemMovementWindow win={win} />;
+      return <ItemMovementWindow win={win} props={{ initCode: p.initCode as number | undefined }} />;
     case 'printerSettings':
       return <PrinterSettingsWindow win={win} />;
     case 'usersRights':

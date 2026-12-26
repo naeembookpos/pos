@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { usePos } from '../../../context/PosContext';
 import { COUNTER_BOOKED_BY, OR_REPORTS } from '../../../constants/storeConfig';
 import type { Customer, PosWindow } from '../../../types/pos';
@@ -19,7 +19,7 @@ const orDays = (a: string, b: string) =>
 export const OutstandingReportsWindow: React.FC<{
   win: PosWindow;
   props?: OutstandingReportsProps;
-}> = ({ props }) => {
+}> = ({ win, props }) => {
   const {
     customers,
     bills,
@@ -30,12 +30,21 @@ export const OutstandingReportsWindow: React.FC<{
     setRecTargets,
     custBalance,
     dbTx,
+    registerWinHandlers,
     curName,
     prn,
   } = usePos();
 
   const t = todayISO();
   const [repId, setRepId] = useState(props?.reportId || OR_REPORTS[0].id);
+
+  useEffect(() => {
+    registerWinHandlers(win.id, {
+      api: {
+        setReport: (id: string) => setRepId(id),
+      },
+    });
+  }, [win.id, registerWinHandlers]);
   const [from, setFrom] = useState(t.slice(0, 8) + '01');
   const [to, setTo] = useState(t);
   const [month, setMonth] = useState(t.slice(0, 7));

@@ -220,9 +220,36 @@ export function usePosActions() {
         }
         case 'openItemSaleDetail': {
           if (!guardReady() || !need('sales.rpt.item_sale_detail', 'Item Sale Detail-110')) return;
+          const opts =
+            typeof arg === 'number'
+              ? { code: arg }
+              : ((arg as {
+                  code?: number;
+                  from?: string;
+                  to?: string;
+                  kind?: 'all' | 'retail' | 'trade';
+                }) || {});
+          const ex = windows.find((w) => w.type === 'itemSaleDetail');
+          if (ex) {
+            focusWin(ex.id);
+            if (opts.code != null) {
+              ex.api?.pickItem?.(opts.code, {
+                from: opts.from,
+                to: opts.to,
+                kind: opts.kind,
+              });
+            }
+            return;
+          }
           openWindow('Item Sale Detail-110', 'Retail Sale › Sale Reports', 'itemSaleDetail', {
             width: 1200,
             height: 680,
+            props: {
+              initCode: opts.code,
+              initFrom: opts.from,
+              initTo: opts.to,
+              initKind: opts.kind,
+            },
           });
           break;
         }
@@ -607,9 +634,17 @@ export function usePosActions() {
         }
         case 'openItemMovement': {
           if (!guardReady() || !need('inventory.rpt.stock_movement', 'Item Movement')) return;
+          const code = typeof arg === 'number' ? arg : undefined;
+          const ex = windows.find((w) => w.type === 'itemMovement');
+          if (ex) {
+            focusWin(ex.id);
+            if (code != null) ex.api?.setItem?.(code);
+            return;
+          }
           openWindow('Item Movement', 'Inventory › Reports', 'itemMovement', {
             width: 1220,
             height: 700,
+            props: { initCode: code },
           });
           break;
         }

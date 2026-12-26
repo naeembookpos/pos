@@ -1,216 +1,228 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { usePos } from '../../context/PosContext';
+import { R_LEDGER } from '../../constants/permissions';
 import { STORE } from '../../constants/storeConfig';
 import type { PosWindow } from '../../types/pos';
-import { balText, esc, fmtDate, todayISO } from '../../utils/format';
+import { balText, esc } from '../../utils/format';
 import { GENERAL_KEY } from '../../utils/posCalculations';
 import { printHTML } from '../../utils/printEngine';
-import { buildReportHtml } from '../../utils/reportExport';
+import { IconExit } from '../layout/Icons';
 
-export const SuppliersWindow: React.FC<{ win: PosWindow }> = () => {
+export const SuppliersWindow: React.FC<{ win: PosWindow }> = ({ win }) => {
   const {
     suppliers,
-    setSuppliers,
-    purchases,
-    payments,
-    notes,
     supBalance,
     can,
-    dbTx,
-    dialog,
+    canAny,
     toast,
     openAction,
-    bumpRefresh,
-    curName,
+    closeWin,
+    registerWinHandlers,
     prn,
   } = usePos();
 
+  const sb = can('purchases.rpt.supplier_balances');
+  const canNew = can('purchases.new_supplier');
+  const canEd = can('purchases.supplier_edit');
+  const canLed = canAny(R_LEDGER);
+
   const [q, setQ] = useState('');
-  const [cityFilter, setCityFilter] = useState('');
   const [selKey, setSelKey] = useState<string | null>(null);
-  const canBal = can('purchases.rpt.supplier_balances');
+  const qRef = useRef<HTMLInputElement>(null);
 
-  const cities = useMemo(() => {
-    const s = new Set<string>();
-    suppliers.forEach((x) => {
-      if (x.city) s.add(x.city);
-    });
-    return Array.from(s).sort((a, b) => a.localeCompare(b));
-  }, [suppliers]);
+  useEffect(() => {
+    setTimeout(() => qRef.current?.focus(), 0);
+  }, []);
 
-  const filtered = useMemo(() => {
-    const term = q.trim().toLowerCase();
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase();
     return suppliers
-      .filter((s) => {
-        if (cityFilter && (s.city || '') !== cityFilter) return false;
-        if (!term) return true;
-        return [s.name, s.city, s.person, s.tel, s.mobile]
-          .join(' ')
-          .toLowerCase()
-          .includes(term);
-      })
       .slice()
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [suppliers, q, cityFilter]);
+      .sort((a, b) =>
+        a.key === GENERAL_KEY ? -1 : b.key === GENERAL_KEY ? 1 : a.name.localeCompare(b.name),
+      )
+      .filter(
+        (x) =>
+          !s ||
+          [x.name, x.nameUrdu, x.address, x.address2, x.city, x.tel, x.mobile, x.salesRep, x.manager]
+            .join(' ')
+            .toLowerCase()
+            .includes(s),
+      );
+  }, [suppliers, q]);
 
-  const selected = filtered.find((s) => s.key === selKey) || filtered[0];
+  const activeSel =
+    selKey && shown.some((x) => x.key === selKey)
+      ? selKey
+      : shown.length
+        ? shown[0].key
+        : null;
 
-  const handleDelete = (supKey: string) => {
-    if (!can('purchases.supplier_edit')) {
-      toast('Permission denied', true);
-      return;
-    }
-    if (supKey === GENERAL_KEY) {
-      toast('General Supplier cannot be deleted', true);
-      return;
-    }
-    const sup = suppliers.find((s) => s.key === supKey);
-    if (!sup) return;
-    const used =
-      purchases.some((p) => p.supplierKey === supKey) ||
-      payments.some((v) => v.lines.some((l) => l.supplierKey === supKey)) ||
-      notes.some((v) => v.lines.some((l) => l.supplierKey === supKey)) ||
-      (sup.history && sup.history.length > 0);
-    if (used) {
-      toast('Cannot delete: supplier has existing bills, vouchers, or history.', true);
-      return;
-    }
-    dialog({
-      title: 'Delete Supplier',
-      text: `Delete supplier "${sup.name}"?`,
-      buttons: [
-        { label: 'Cancel', value: 'no' },
-        {
-          label: 'Delete',
-          primary: true,
-          value: 'yes',
-          onClick: () => {
-            void (async () => {
-              await dbTx([{ store: 'suppliers', op: 'delete', key: supKey }]);
-              setSuppliers((prev) => prev.filter((x) => x.key !== supKey));
-              bumpRefresh();
-              toast('Supplier deleted');
-            })();
-          },
-        },
-      ],
-    });
+  const doNew = () => openAction('openSupplierForm', null);
+  const doEdit = () => {
+    if (activeSel) openAction('openSupplierForm', activeSel);
+    else toast('Click on a supplier first.');
   };
-
-  const handlePrint = () => {
-    const html = buildReportHtml({
-      title: 'Suppliers List',
-      heading: 'Suppliers Directory',
-      subline: `As on ${fmtDate(todayISO(), '/')} · Total: ${filtered.length} · Printed by ${curName()}`,
-      theadHtml: `<tr><th>Supplier Name</th><th>City</th><th>Contact</th><th>Phone</th>${
-        canBal ? '<th class="n">Balance</th>' : ''
-      }</tr>`,
-      tbodyHtml: filtered
+  const doLedger = () => openAction('openSupplierLedger', activeSel);
+  const doPrint = () => {
+    const html =
+      `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Suppliers</title><style>` +
+      `@page{size:A4 landscape;margin:9mm}body{font-family:Arial,Helvetica,sans-serif;font-size:10.5px}h1{margin:0 0 6px;font-size:17px}` +
+      `table{width:100%;border-collapse:collapse}th,td{padding:3px 4px;border:1px solid #000;text-align:left}th{background:#e6e6e6}.n{text-align:right}` +
+      `</style></head><body><h1>${esc(STORE.name)} &middot; Suppliers</h1><table><thead><tr><th>Name</th><th>Address</th><th>City</th><th>Phone</th>` +
+      `<th>Person</th><th>Mobile</th><th>Manager</th><th class="n">Balance</th></tr></thead><tbody>` +
+      shown
         .map(
-          (s) =>
-            `<tr><td>${esc(s.name)}</td><td>${esc(s.city || '')}</td><td>${esc(s.person || '')}</td>` +
-            `<td>${esc([s.tel, s.mobile].filter(Boolean).join(' / '))}</td>` +
-            `${canBal ? `<td class="n">${esc(balText(supBalance(s.key)))}</td>` : ''}</tr>`,
+          (x) =>
+            `<tr><td>${esc(x.name)}</td><td>${esc(
+              [x.address, x.address2].filter(Boolean).join(', '),
+            )}</td><td>${esc(x.city)}</td><td>${esc(x.tel)}</td><td>${esc(
+              x.salesRep,
+            )}</td><td>${esc(x.mobile)}</td><td>${esc(x.manager)}</td>` +
+            `<td class="n">${sb ? esc(balText(supBalance(x.key))) : ''}</td></tr>`,
         )
-        .join(''),
-    });
+        .join('') +
+      `</tbody></table></body></html>`;
     void printHTML(html, 'report', prn);
   };
 
+  const handlersRef = useRef({
+    doNew,
+    doEdit,
+    doPrint,
+    doLedger,
+    focusSearch: () => qRef.current?.focus(),
+    close: () => closeWin(win.id),
+  });
+  handlersRef.current = {
+    doNew,
+    doEdit,
+    doPrint,
+    doLedger,
+    focusSearch: () => qRef.current?.focus(),
+    close: () => closeWin(win.id),
+  };
+  useEffect(() => {
+    registerWinHandlers(win.id, {
+      keys: {
+        'alt+n': () => handlersRef.current.doNew(),
+        'alt+e': () => handlersRef.current.doEdit(),
+        'alt+p': () => handlersRef.current.doPrint(),
+        'alt+l': () => handlersRef.current.doLedger(),
+        'alt+s': () => handlersRef.current.focusSearch(),
+        'alt+c': () => handlersRef.current.close(),
+      },
+    });
+  }, [win.id, registerWinHandlers]);
+
+  const totBal = useMemo(
+    () => suppliers.reduce((a, x) => a + supBalance(x.key), 0),
+    [suppliers, supBalance],
+  );
+
   return (
-    <div className="ilist">
-      <div className="il-bar">
-        <select value={cityFilter} onChange={(e) => setCityFilter(e.target.value)}>
-          <option value="">All Cities</option>
-          {cities.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <input
-          type="search"
-          className="il-q"
-          autoFocus
-          placeholder="Search name, city, phone..."
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
+    <div className="suplist">
+      <div className="sl-head">
+        <h1>Suppliers</h1>
+        <button type="button" className="wbtn" disabled={!canNew} onClick={doNew}>
+          <span>
+            <u>N</u>ew
+          </span>
+        </button>
+        <button type="button" className="wbtn" disabled={!canEd} onClick={doEdit}>
+          <span>
+            <u>E</u>dit
+          </span>
+        </button>
+        <button type="button" className="wbtn" onClick={doPrint}>
+          <span>
+            <u>P</u>rint
+          </span>
+        </button>
+        <button type="button" className="wbtn" disabled={!canLed} onClick={doLedger}>
+          <span>
+            <u>L</u>edger
+          </span>
+        </button>
+        <label className="sl-s">
+          <span>
+            <u>S</u>earch
+          </span>
+          <input
+            ref={qRef}
+            className="sl-q"
+            autoComplete="off"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </label>
         <span className="sp" />
-        {can('purchases.new_supplier') && (
-          <button
-            type="button"
-            className="wbtn sm primary"
-            onClick={() => openAction('openSupplierForm', { supKey: null })}
-          >
-            + New Supplier
-          </button>
-        )}
         <button
           type="button"
-          className="wbtn sm"
-          disabled={!selected}
-          onClick={() => selected && openAction('openSupplierForm', { supKey: selected.key })}
+          className="sl-exit"
+          title="Exit"
+          onClick={() => closeWin(win.id)}
         >
-          Edit
-        </button>
-        <button
-          type="button"
-          className="wbtn sm"
-          disabled={!selected}
-          onClick={() => selected && openAction('openSupplierLedger', { supKey: selected.key })}
-        >
-          Ledger
-        </button>
-        <button
-          type="button"
-          className="wbtn sm"
-          disabled={!selected}
-          onClick={() => selected && handleDelete(selected.key)}
-        >
-          Delete
-        </button>
-        <button type="button" className="wbtn sm" onClick={handlePrint}>
-          Print
+          <span>Exit</span>
+          <IconExit />
         </button>
       </div>
 
       <div className="il-wrap">
-        <table className="il-tbl">
+        <table>
           <thead>
             <tr>
-              <th>Supplier Name</th>
+              <th>Name</th>
+              <th>Address 1</th>
+              <th>Address 2</th>
               <th>City</th>
-              <th>Contact Person</th>
-              <th>Phone / Mobile</th>
-              {canBal && <th className="n">Balance</th>}
+              <th>Phone</th>
+              <th>Person</th>
+              <th>Mobile</th>
+              <th>Manager</th>
+              <th className="n">Balance</th>
             </tr>
           </thead>
           <tbody>
-            {filtered.length === 0 ? (
+            {shown.length === 0 ? (
               <tr className="empty">
-                <td colSpan={canBal ? 5 : 4}>No suppliers found.</td>
+                <td colSpan={9}>No supplier found.</td>
               </tr>
             ) : (
-              filtered.map((s) => (
-                <tr
-                  key={s.key}
-                  className={selected?.key === s.key ? 'sel' : ''}
-                  onClick={() => setSelKey(s.key)}
-                  onDoubleClick={() => openAction('openSupplierForm', { supKey: s.key })}
-                >
-                  <td>{s.name}</td>
-                  <td>{s.city || ''}</td>
-                  <td>{s.person || ''}</td>
-                  <td>{[s.tel, s.mobile].filter(Boolean).join(' / ')}</td>
-                  {canBal && <td className="n">{balText(supBalance(s.key))}</td>}
-                </tr>
-              ))
+              shown.map((x) => {
+                const bal = supBalance(x.key);
+                return (
+                  <tr
+                    key={x.key}
+                    className={x.key === activeSel ? 'sel' : undefined}
+                    onClick={() => setSelKey(x.key)}
+                    onDoubleClick={() => openAction('openSupplierForm', x.key)}
+                  >
+                    <td>{x.name}</td>
+                    <td>{x.address || ''}</td>
+                    <td>{x.address2 || ''}</td>
+                    <td>{x.city || ''}</td>
+                    <td>{x.tel || ''}</td>
+                    <td>{x.salesRep || ''}</td>
+                    <td>{x.mobile || ''}</td>
+                    <td>{x.manager || ''}</td>
+                    <td className={`n${bal < 0 ? ' neg' : ''}`}>
+                      {sb ? balText(bal) : ''}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
       </div>
-      <div className="h-foot">{STORE.name} · {filtered.length} suppliers · Double-click to edit</div>
+
+      <div className="h-foot sl-foot">
+        {shown.length} of {suppliers.length} suppliers
+        {sb
+          ? `   ·   Total balance: ${balText(totBal)}   (Cr = we owe the supplier)`
+          : ''}
+      </div>
     </div>
   );
 };
