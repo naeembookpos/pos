@@ -53,7 +53,7 @@ const PosShell: React.FC = () => {
     <div id="app">
       <MenuBar />
       <QuickBar />
-      <main id="desk" className="desk" ref={deskRef}>
+      <main id="desk" className="desktop" ref={deskRef}>
         <Dashboard />
         <WindowManager />
       </main>

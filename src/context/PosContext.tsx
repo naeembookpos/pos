@@ -43,6 +43,14 @@ import {
 } from '../utils/posCalculations';
 import { printDocs, PrintKind, setPrintToastNotifier } from '../utils/printEngine';
 
+const COMPACT_WIN_TYPES = new Set([
+  'customerForm',
+  'supplierForm',
+  'salesmanForm',
+  'about',
+  'docViewer',
+]);
+
 export interface DialogConfig {
   title: string;
   width?: number;
@@ -539,7 +547,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         left,
         top,
         zIndex: nz,
-        maximized: !!opts.maximized,
+        maximized: opts.maximized !== undefined ? opts.maximized : !COMPACT_WIN_TYPES.has(type),
         center: !!opts.center,
         bodyClass: opts.bodyClass,
         fitDone: opts.fitDone,

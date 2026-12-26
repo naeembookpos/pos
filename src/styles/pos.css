@@ -221,7 +221,7 @@
   .ctl .bclose:hover { background: #e81123; color: #fff; }
   /* Screen Size: - / list / + in the title bar of New Item and Edit Item */
   .wz { display: flex; align-items: center; flex: none; gap: 4px; margin-left: auto; padding: 0 12px; font-weight: normal; cursor: default; white-space: nowrap; }
-  .wz + .ctl { margin-left: 0; }
+  .wz + .ctl, .wz-slot:not(:empty) + .ctl { margin-left: 0; }
   .wz button, .wz select { height: 24px; font: bold 13px Tahoma, "Segoe UI", Arial, sans-serif; color: #000; background: #fff; border: 1px solid #7a9cc6; }
   .wz button { width: 30px; padding: 0; font-size: 17px; line-height: 1; cursor: pointer; }
   .wz button:hover:not(:disabled) { background: #e5f1fb; border-color: #0078d7; }

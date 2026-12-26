@@ -40,7 +40,7 @@ export const ReceiptSheetWindow: React.FC<{
       .sort((a, b) => b.no - a.no);
   }, [coll, from, to, q]);
 
-  const selected = rows.find((r) => r.no === selNo) || rows[0];
+  const selected = rows.find((r) => r.no === selNo);
   const sum = rows.reduce((s, r) => s + r.total, 0);
 
   const openView = (v: CustReceipt) => {

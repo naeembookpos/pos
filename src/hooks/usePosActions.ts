@@ -115,8 +115,8 @@ export function usePosActions() {
         case 'openReceiptSheet': {
           if (!guardReady()) return;
           openWindow('Cash Receipt Sheet', '', 'receiptSheet', {
-            width: 1200,
-            height: 680,
+            width: 1000,
+            height: 600,
             center: true,
             props: { kind: arg || 'receipt' },
           });
