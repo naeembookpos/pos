@@ -69,12 +69,31 @@ async function withPgRetry(fn) {
 
 const PORT = Number(process.env.PORT || 4180);
 
-function json(res, status, data) {
+const allowedOrigins = new Set(
+  [process.env.FRONTEND_URL || '', ...(process.env.CORS_ORIGIN || '').split(',')]
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean),
+);
+
+function resolveCorsOrigin(req) {
+  if (allowedOrigins.size === 0 || allowedOrigins.has('*')) return '*';
+  const reqOrigin = String(req?.headers?.origin || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (reqOrigin && allowedOrigins.has(reqOrigin)) return reqOrigin;
+  // Allow localhost dev/preview alongside configured production frontend URL
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(reqOrigin)) return reqOrigin;
+  return Array.from(allowedOrigins)[0];
+}
+
+function json(res, status, data, req) {
+  const allowOrigin = resolveCorsOrigin(req);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
+    ...(allowOrigin !== '*' ? { Vary: 'Origin' } : {}),
   });
   res.end(JSON.stringify(data));
 }
@@ -96,12 +115,27 @@ function readBody(req) {
 
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
-    json(res, 204, {});
+    json(res, 204, {}, req);
     return;
   }
 
   try {
     const url = new URL(req.url || '/', `http://localhost:${PORT}`);
+
+    if (req.method === 'GET' && url.pathname === '/') {
+      json(
+        res,
+        200,
+        {
+          ok: true,
+          service: 'nbd-pos-api',
+          frontend: process.env.FRONTEND_URL || null,
+          endpoints: ['/api/health', '/api/auth/login', '/api/sync/pull', '/api/sync/ops', '/api/sync/push'],
+        },
+        req,
+      );
+      return;
+    }
 
     if (req.method === 'GET' && url.pathname === '/api/health') {
       const data = await withPgRetry(async () => {
@@ -116,7 +150,7 @@ const server = http.createServer(async (req, res) => {
         `);
         return { ok: true, ...rows[0], counts: cnts[0] };
       });
-      json(res, 200, data);
+      json(res, 200, data, req);
       return;
     }
 
@@ -124,7 +158,7 @@ const server = http.createServer(async (req, res) => {
       const { username, passwordHash } = await readBody(req);
       const key = String(username || '').trim().toLowerCase();
       if (!key || !passwordHash) {
-        json(res, 400, { ok: false, error: 'Missing credentials' });
+        json(res, 400, { ok: false, error: 'Missing credentials' }, req);
         return;
       }
       const { rows } = await withPgRetry(() =>
@@ -134,14 +168,19 @@ const server = http.createServer(async (req, res) => {
         ),
       );
       if (rows.length === 0 || rows[0].password_hash !== passwordHash) {
-        json(res, 401, { ok: false, error: 'Invalid credentials' });
+        json(res, 401, { ok: false, error: 'Invalid credentials' }, req);
         return;
       }
       const u = rows[0];
-      json(res, 200, {
-        ok: true,
-        user: { name: u.username, key: u.user_key, admin: !!u.is_admin, perms: u.perms || {} },
-      });
+      json(
+        res,
+        200,
+        {
+          ok: true,
+          user: { name: u.username, key: u.user_key, admin: !!u.is_admin, perms: u.perms || {} },
+        },
+        req,
+      );
       return;
     }
 
@@ -155,14 +194,14 @@ const server = http.createServer(async (req, res) => {
           client.release();
         }
       });
-      json(res, 200, result);
+      json(res, 200, result, req);
       return;
     }
 
     if (req.method === 'POST' && url.pathname === '/api/sync/ops') {
       const { ops } = await readBody(req);
       if (!Array.isArray(ops)) {
-        json(res, 400, { ok: false, error: 'Invalid ops array' });
+        json(res, 400, { ok: false, error: 'Invalid ops array' }, req);
         return;
       }
       await withPgRetry(async () => {
@@ -178,7 +217,7 @@ const server = http.createServer(async (req, res) => {
           client.release();
         }
       });
-      json(res, 200, { ok: true, applied: ops.length, syncedAt: new Date().toISOString() });
+      json(res, 200, { ok: true, applied: ops.length, syncedAt: new Date().toISOString() }, req);
       return;
     }
 
@@ -197,14 +236,14 @@ const server = http.createServer(async (req, res) => {
           client.release();
         }
       });
-      json(res, 200, { ok: true, syncedAt: new Date().toISOString() });
+      json(res, 200, { ok: true, syncedAt: new Date().toISOString() }, req);
       return;
     }
 
-    json(res, 404, { error: 'Not found' });
+    json(res, 404, { error: 'Not found' }, req);
   } catch (err) {
     console.error(err);
-    json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    json(res, 500, { error: err instanceof Error ? err.message : String(err) }, req);
   }
 });
 
