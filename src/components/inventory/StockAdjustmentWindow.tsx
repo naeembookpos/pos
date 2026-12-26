@@ -4,6 +4,7 @@ import { STORE } from '../../constants/storeConfig';
 import type { Item, PosWindow, StockAdjEntry, StockAdjLine } from '../../types/pos';
 import { cleanText, esc, fmtDate, fmtM, fmtN, fmtQty, round2, toNum, todayISO } from '../../utils/format';
 import { adjEffect, costOf, exactItemMatch, searchItemsList } from '../../utils/posCalculations';
+import { nextTerminalSeq } from '../../utils/terminal';
 import { printHTML } from '../../utils/printEngine';
 import { ItemSearchPop } from '../common/ItemSearchPop';
 
@@ -123,7 +124,7 @@ export const StockAdjustmentWindow: React.FC<{ win: PosWindow; props: StockAdjPr
 
   const seeCost = canSeeCost();
   const nextNo = useMemo(
-    () => stockAdj.reduce((m, a) => (a.type === adjType ? Math.max(m, +a.no || 0) : m), 0) + 1,
+    () => nextTerminalSeq(stockAdj.filter((a) => a.type === adjType).map((a) => +a.no || 0), 1),
     [stockAdj, adjType],
   );
 

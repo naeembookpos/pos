@@ -202,11 +202,12 @@ export const SystemActionDialogs: React.FC = () => {
       }
       const oldH = await hashPw(oldPw);
       if (isAdmin()) {
-        if (!auth || auth.hash !== oldH) {
+        const expectedHash = auth ? auth.hash : await hashPw('adminhsp123');
+        if (expectedHash !== oldH) {
           toast('Current password is wrong', true);
           return;
         }
-        const nextAuth: AuthRecord = { user: 'admin', hash: await hashPw(newPw), changedOn: todayISO() };
+        const nextAuth: AuthRecord = { user: auth?.user || 'admin', hash: await hashPw(newPw), changedOn: todayISO() };
         await dbTx([{ store: 'meta', op: 'put', key: 'auth', value: nextAuth }]);
         setAuth(nextAuth);
       } else {

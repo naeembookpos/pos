@@ -11,7 +11,18 @@ import { WindowManager } from './components/layout/WindowManager';
 import { SystemActionDialogs } from './components/system/SystemActionDialogs';
 
 const PosShell: React.FC = () => {
-  const { deskRef, loginVisible, closedScreen, windows, activeWinId, dialogConfig } = usePos();
+  const { deskRef, loginVisible, closedScreen, windows, activeWinId, dialogConfig, toast } = usePos();
+
+  useEffect(() => {
+    const onOffline = () => toast('Offline mode active — data saves locally in IndexedDB.');
+    const onOnline = () => toast('Internet connection restored (Online).');
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [toast]);
 
   // Global window-level hotkey router (for registered window shortcuts like F5, Alt+S, Alt+C, etc.)
   useEffect(() => {

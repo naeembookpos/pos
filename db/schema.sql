@@ -560,6 +560,33 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_date ON ledger_entries (entry_kind, entry_date);
 
 -- -----------------------------------------------------------------------------
+-- 10b. Multi-Device Incremental Sync Timestamps & Deletion Tombstones
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS sync_deletes (
+  id          BIGSERIAL PRIMARY KEY,
+  store_name  TEXT NOT NULL,
+  record_key  TEXT NOT NULL,
+  deleted_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_deletes_at ON sync_deletes (deleted_at);
+
+DO $$
+DECLARE
+  t TEXT;
+BEGIN
+  FOREACH t IN ARRAY ARRAY[
+    'bills', 'bill_payments', 'purchases', 'supplier_vouchers', 'customer_receipts',
+    'kits', 'syllabi', 'order_book', 'stock_adjustments', 'warehouse_stock',
+    'cash_rec_entries', 'recovery_targets', 'ledger_accounts', 'ledger_entries'
+  ] LOOP
+    EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()', t);
+    EXECUTE format('DROP TRIGGER IF EXISTS trg_%I_updated ON %I', t, t);
+    EXECUTE format('CREATE TRIGGER trg_%I_updated BEFORE UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION set_updated_at()', t, t);
+  END LOOP;
+END $$;
+
+-- -----------------------------------------------------------------------------
 -- 11. Analytical SQL Views (Live Stock, Customer Balance, Supplier Balance)
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE VIEW v_item_stock AS

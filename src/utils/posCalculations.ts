@@ -20,6 +20,7 @@ import {
   GENERAL_SUPPLIER,
 } from '../constants/storeConfig';
 import { custKey, round2, todayISO, toNum } from './format';
+import { nextTerminalSeq } from './terminal';
 
 export const GENERAL_KEY = custKey(GENERAL_SUPPLIER.name);
 export const CASH_KEY = custKey(CASH_CUSTOMER.name);
@@ -97,28 +98,32 @@ export function nextDayNo(bills: Bill[]): number {
 }
 
 export const nextCode = (items: Item[]): number =>
-  items.reduce((m, it) => Math.max(m, +it.code || 0), FIRST_ITEM_CODE - 1) + 1;
+  nextTerminalSeq(items.map((it) => +it.code || 0), FIRST_ITEM_CODE);
 
 export const nextBillNo = (bills: Bill[]): number =>
-  bills.reduce((m, b) => Math.max(m, +b.no || 0), FIRST_BILL_NO - 1) + 1;
+  nextTerminalSeq(bills.map((b) => +b.no || 0), FIRST_BILL_NO);
 
 export const nextNoteNo = (notes: SupplierVoucher[], kind: string): number =>
-  notes
-    .filter((n) => n.kind === kind)
-    .reduce((m, b) => Math.max(m, +b.no || 0), 0) + 1;
+  nextTerminalSeq(
+    notes.filter((n) => n.kind === kind).map((b) => +b.no || 0),
+    1,
+  );
 
 export const nextPaymentNo = (payments: SupplierVoucher[]): number =>
-  payments.reduce((m, b) => Math.max(m, +b.no || 0), FIRST_PAYMENT_NO - 1) + 1;
+  nextTerminalSeq(payments.map((b) => +b.no || 0), FIRST_PAYMENT_NO);
 
-export const nextPurchaseNo = (purchases: Purchase[], suppliers: Supplier[]): number =>
-  suppliers.reduce(
-    (top, x) =>
-      (x.history || []).reduce((m, h) => (h[1] === 'E' ? Math.max(m, h[2]) : m), top),
-    purchases.reduce((m, b) => Math.max(m, +b.no || 0), FIRST_PURCHASE_NO - 1)
-  ) + 1;
+export const nextPurchaseNo = (purchases: Purchase[], suppliers: Supplier[]): number => {
+  const nums: number[] = purchases.map((b) => +b.no || 0);
+  suppliers.forEach((x) => {
+    (x.history || []).forEach((h) => {
+      if (h[1] === 'E') nums.push(+h[2] || 0);
+    });
+  });
+  return nextTerminalSeq(nums, FIRST_PURCHASE_NO);
+};
 
 export const nextOrderNo = (orderBook: { no: number }[]): number =>
-  orderBook.reduce((m, o) => Math.max(m, +o.no || 0), 0) + 1;
+  nextTerminalSeq(orderBook.map((o) => +o.no || 0), 1);
 
 export function searchItemsList(items: Item[], q: string, limit = 20): Item[] {
   const s = q.trim().toLowerCase();

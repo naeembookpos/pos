@@ -3,6 +3,9 @@ import { MENU_ICONS, MENUS, MenuItemDef, SEP } from '../../constants/menus';
 import { menuAllowed } from '../../constants/permissions';
 import { usePos } from '../../context/PosContext';
 import { usePosActions } from '../../hooks/usePosActions';
+import { useOfflinePwa } from '../../pwa/offlinePwa';
+import { triggerManualSync, useSyncStatus } from '../../db/syncEngine';
+import { formatTerminalLabel } from '../../utils/terminal';
 import { esc } from '../../utils/format';
 
 export const MenuBar: React.FC = () => {
@@ -20,6 +23,8 @@ export const MenuBar: React.FC = () => {
     toast,
   } = usePos();
   const { dispatchAction } = usePosActions();
+  const pwa = useOfflinePwa();
+  const sync = useSyncStatus();
 
   const barRef = useRef<HTMLElement>(null);
   const [openIdx, setOpenIdx] = useState<number>(-1);
@@ -428,27 +433,91 @@ export const MenuBar: React.FC = () => {
         return (
           <React.Fragment key={m.key}>
             {isExit && (
-              <div
-                className="mb-user"
-                hidden={!curUser?.name}
-                title={curUser?.name ? 'Signed in: ' + curUser.name : undefined}
-              >
-                <span className="mb-ic">
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <circle cx="12" cy="8" r="4" />
-                    <path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8" />
-                  </svg>
-                </span>
-                <span className="mb-un">{curUser?.name || ''}</span>
-              </div>
+              <>
+                <button
+                  type="button"
+                  className={
+                    'mb-net ' +
+                    (!sync.online
+                      ? 'is-off'
+                      : sync.phase === 'syncing'
+                        ? 'is-sync'
+                        : sync.phase === 'error'
+                          ? 'is-err'
+                          : sync.pendingOps > 0
+                            ? 'is-pend'
+                            : 'is-on')
+                  }
+                  title={
+                    `[${formatTerminalLabel()}] ` +
+                    (!sync.online
+                      ? `Offline Mode (${sync.pendingOps} queued change(s) saved locally in IndexedDB)`
+                      : sync.phase === 'syncing'
+                        ? `Syncing ${sync.pendingOps} queued change(s) with Neon SQL...`
+                        : sync.phase === 'error'
+                          ? `Sync issue: ${sync.lastError || 'API offline'} (${sync.pendingOps} pending) — click to retry`
+                          : sync.pendingOps > 0
+                            ? `Online • ${sync.pendingOps} change(s) queued — click to sync now`
+                            : (sync.lastSyncedAt
+                                ? `Online • Synced (${new Date(sync.lastSyncedAt).toLocaleTimeString()})`
+                                : 'Online • Ready') + (pwa.offlineReady ? ' • Offline cached' : ''))
+                  }
+                  onClick={() => {
+                    if (!sync.online) {
+                      toast(
+                        `Offline mode: ${sync.pendingOps} change(s) queued safely in IndexedDB.`,
+                      );
+                      return;
+                    }
+                    void triggerManualSync({ fullSnapshot: false }).then((ok) => {
+                      if (ok) toast('Synced changes with Neon SQL.');
+                      else toast('Sync paused (API offline or busy) — changes stay queued safely.', true);
+                    });
+                  }}
+                >
+                  <span className="mb-net-dot" aria-hidden="true" />
+                  <span className="mb-net-txt">
+                    {!sync.online
+                      ? sync.pendingOps > 0
+                        ? `Offline · ${sync.pendingOps} pending`
+                        : 'Offline'
+                      : sync.phase === 'syncing'
+                        ? sync.pendingOps > 0
+                          ? `Syncing (${sync.pendingOps})...`
+                          : 'Syncing...'
+                        : sync.phase === 'error'
+                          ? sync.pendingOps > 0
+                            ? `Retry · ${sync.pendingOps} pending`
+                            : 'Sync Retry'
+                          : sync.pendingOps > 0
+                            ? `Online · ${sync.pendingOps} pending`
+                            : sync.lastSyncedAt
+                              ? 'Online · Synced'
+                              : 'Online'}
+                  </span>
+                </button>
+                <div
+                  className="mb-user"
+                  hidden={!curUser?.name}
+                  title={curUser?.name ? 'Signed in: ' + curUser.name : undefined}
+                >
+                  <span className="mb-ic">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="12" cy="8" r="4" />
+                      <path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8" />
+                    </svg>
+                  </span>
+                  <span className="mb-un">{curUser?.name || ''}</span>
+                </div>
+              </>
             )}
             <div className={'top' + (isExit ? ' top-x' : '') + (isOpen ? ' open' : '')}>
               <button

@@ -4,6 +4,7 @@ import type { Customer, CustReceipt, PosWindow } from '../../types/pos';
 import { CVK, receiptHTML } from '../../utils/billTemplates';
 import { balText, cleanNum, cleanText, custKey, fmtM, numStr, round2, toNum, todayISO } from '../../utils/format';
 import { CASH_KEY } from '../../utils/posCalculations';
+import { nextTerminalSeq } from '../../utils/terminal';
 import { printHTML } from '../../utils/printEngine';
 import { SuggestPicker } from '../common/SuggestPicker';
 
@@ -51,7 +52,7 @@ export const CustReceiptWindow: React.FC<{
 
   const coll = isRec ? receipts : custNotes.filter((n) => n.kind === kind);
   const nextNo = useMemo(
-    () => coll.reduce((m, v) => Math.max(m, +v.no || 0), 0) + 1,
+    () => nextTerminalSeq(coll.map((v) => +v.no || 0), 1),
     [coll],
   );
   const todayCnt = useMemo(

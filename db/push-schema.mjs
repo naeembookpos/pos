@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
@@ -61,6 +62,24 @@ try {
      VALUES ('cash customer', 'Cash Customer', 0)
      ON CONFLICT (cust_key) DO NOTHING`,
   );
+
+  // Seed admin user (admin / adminhsp123) into pos_users and app_meta
+  const adminHash = crypto.createHash('sha256').update('nbd-pos:adminhsp123').digest('hex');
+  await client.query(
+    `INSERT INTO pos_users (user_key, username, password_hash, is_admin, perms, created_on)
+     VALUES ('admin', 'admin', $1, TRUE, '{}'::jsonb, CURRENT_DATE)
+     ON CONFLICT (user_key) DO UPDATE SET
+       password_hash = EXCLUDED.password_hash,
+       is_admin = TRUE`,
+    [adminHash],
+  );
+  await client.query(
+    `INSERT INTO app_meta (meta_key, meta_value)
+     VALUES ('auth', $1)
+     ON CONFLICT (meta_key) DO UPDATE SET meta_value = EXCLUDED.meta_value`,
+    [JSON.stringify({ user: 'admin', hash: adminHash })],
+  );
+  console.log('Seeded admin login in pos_users & app_meta (username: admin).');
 
   // Verify created tables and views
   const { rows: tables } = await client.query(`

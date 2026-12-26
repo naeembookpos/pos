@@ -4,6 +4,7 @@ import { STORE } from '../../constants/storeConfig';
 import type { Item, PosWindow, WhStockEntry, WhStockLine } from '../../types/pos';
 import { cleanText, esc, fmtDate, fmtQty, round2, toNum, todayISO } from '../../utils/format';
 import { exactItemMatch, searchItemsList } from '../../utils/posCalculations';
+import { nextTerminalSeq } from '../../utils/terminal';
 import { printHTML } from '../../utils/printEngine';
 import { ItemSearchPop } from '../common/ItemSearchPop';
 
@@ -59,7 +60,7 @@ export const WarehouseEntryWindow: React.FC<{
 
   const title = whType === 'in' ? 'Warehouse Stock IN' : 'Warehouse Stock OUT';
   const nextNo = useMemo(
-    () => whStock.reduce((m, e) => (e.type === whType ? Math.max(m, +e.no || 0) : m), 0) + 1,
+    () => nextTerminalSeq(whStock.filter((e) => e.type === whType).map((e) => +e.no || 0), 1),
     [whStock, whType],
   );
 

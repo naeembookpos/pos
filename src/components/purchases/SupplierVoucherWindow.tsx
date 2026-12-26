@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { usePos } from '../../context/PosContext';
 import type { PosWindow, Supplier, SupplierVoucher } from '../../types/pos';
 import { paymentHTML, VKIND } from '../../utils/billTemplates';
+import { nextNoteNo, nextPaymentNo } from '../../utils/posCalculations';
 import { balText, cleanNum, cleanText, fmtM, numStr, round2, toNum, todayISO } from '../../utils/format';
 import { printHTML } from '../../utils/printEngine';
 import { SuggestPicker } from '../common/SuggestPicker';
@@ -58,8 +59,8 @@ export const SupplierVoucherWindow: React.FC<{
 
   const coll = isPay ? payments : notes.filter((n) => n.kind === kind);
   const nextNo = useMemo(
-    () => coll.reduce((m, v) => Math.max(m, +v.no || 0), 0) + 1,
-    [coll],
+    () => (isPay ? nextPaymentNo(payments) : nextNoteNo(notes, kind)),
+    [isPay, payments, notes, kind],
   );
   const todayCnt = useMemo(
     () => coll.filter((v) => v.date === todayISO()).length,

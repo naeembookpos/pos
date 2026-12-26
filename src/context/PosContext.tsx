@@ -7,6 +7,8 @@ import {
 } from '../constants/storeConfig';
 import { canAnyPerm, canPerm } from '../constants/permissions';
 import { DB, DbOp } from '../db/indexedDb';
+import { applyPullDelta } from '../db/mergePullDelta';
+import { initAutoSync } from '../db/syncEngine';
 import {
   AuthRecord,
   Bill,
@@ -469,10 +471,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [items, bills, customers, billPays, receipts, custNotes, curName]
   );
 
-  const dbTx = useCallback((ops: DbOp[]) => DB.tx(ops), []);
+  const dbTx = useCallback((ops: DbOp[]) => DB.tx(ops, { queueSync: true }), []);
 
   const savePrn = useCallback(async (next: PrinterSettings) => {
-    await DB.tx([{ store: 'meta', op: 'put', key: 'printer', value: next }]);
+    await DB.tx([{ store: 'meta', op: 'put', key: 'printer', value: next }], { queueSync: true });
     setPrn(next);
   }, []);
 
@@ -816,6 +818,63 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const backupRef = useRef(getBackupObject);
   backupRef.current = getBackupObject;
+
+  const snapshotObj: PosDataSnapshot = useMemo(
+    () => ({
+      items,
+      bills,
+      customers,
+      purchases,
+      suppliers,
+      payments,
+      notes,
+      auth,
+      billPays,
+      users,
+      lists,
+      receipts,
+      custNotes,
+      kits,
+      syllabi,
+      cashRecLists,
+      recTargets,
+      ledger,
+      cashRec,
+      orderBook,
+      stockAdj,
+      whStock,
+      billAlias,
+      prn,
+    }),
+    [
+      items,
+      bills,
+      customers,
+      purchases,
+      suppliers,
+      payments,
+      notes,
+      auth,
+      billPays,
+      users,
+      lists,
+      receipts,
+      custNotes,
+      kits,
+      syllabi,
+      cashRecLists,
+      recTargets,
+      ledger,
+      cashRec,
+      orderBook,
+      stockAdj,
+      whStock,
+      billAlias,
+      prn,
+    ]
+  );
+  const snapshotRef = useRef(snapshotObj);
+  snapshotRef.current = snapshotObj;
 
   const backup = useCallback(() => {
     if (!guardReady()) return;
@@ -1200,6 +1259,22 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Phase 2 & 3: Bidirectional IndexedDB Outbox Push + Multi-Device Neon Pull Sync
+  useEffect(() => {
+    if (!dataReady) return;
+    return initAutoSync(
+      () => snapshotRef.current,
+      storageMode === 'idb',
+      async (delta) => {
+        const res = await applyPullDelta(delta, snapshotRef.current, storageMode === 'idb');
+        if (res.appliedCount > 0) {
+          applyRestoredSnapshot(res.patch);
+        }
+        return res.appliedCount;
+      },
+    );
+  }, [dataReady, storageMode, applyRestoredSnapshot]);
 
   const openActionDialog = useCallback((kind: string) => {
     setActiveActionDialog(kind);

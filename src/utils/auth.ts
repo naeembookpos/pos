@@ -54,3 +54,21 @@ export function updateRemembered(oldUser: string, newUser: string, hash: string)
   const r = readRemembered();
   if (r && sameText(r.user, oldUser)) writeRemembered({ user: newUser, hash });
 }
+
+export function upsertUserRecord(
+  users: UserRecord[],
+  user: SessionUser,
+  hash: string,
+  today: string,
+): UserRecord[] {
+  const existing = users.find((u) => u.key === user.key);
+  const nextRec: UserRecord = {
+    key: user.key,
+    user: user.name,
+    hash,
+    perms: user.perms || {},
+    createdOn: existing?.createdOn || today,
+    changedOn: today,
+  };
+  return existing ? users.map((u) => (u.key === user.key ? nextRec : u)) : [...users, nextRec];
+}
